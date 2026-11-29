@@ -74,7 +74,7 @@ async function CalendarsPage({ searchParams }: { searchParams: Promise<{ user?: 
   const bandTime = (minute: number) => String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
   return <div className="crm-space-y-6"><PageHeader title="Calendari" description="Appuntamenti e richiami per persona. Date e fasce Europe/Rome." />
     <form className="flex flex-wrap items-center gap-3">
-      {canSelectUser && <div className="flex items-center gap-1"><label htmlFor="calendar-user-filter" className="font-bold">Utente</label><select id="calendar-user-filter" name="user" defaultValue={userId} className="rounded border p-2">{people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></div>}
+      {canSelectUser && <div className="flex min-w-0 max-w-full items-center gap-1"><label htmlFor="calendar-user-filter" className="font-bold">Utente</label><select id="calendar-user-filter" name="user" defaultValue={userId} className="min-w-0 flex-1 rounded border p-2">{people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></div>}
       <label className="font-bold">Settimana dal <input type="date" name="date" defaultValue={week.startDate} className="rounded border p-2" /></label>
       <button className="font-bold underline">Mostra calendario</button>
     </form>

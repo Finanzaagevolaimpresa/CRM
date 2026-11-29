@@ -224,6 +224,10 @@ test('CRM local event opens, copies, rejects a busy slot, moves once and cancels
   try {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await page.goto('/calendars?date=' + agendaDate);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(page.getByLabel('Utente', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1600, height: 1100 });
     await page.getByRole('button', { name: 'Giorno', exact: true }).click();
     const card = page.locator('article[data-calendar-entry="crm"]').filter({ has: page.getByRole('link', { name: 'Elena Locale', exact: true }) });
     const dialog = page.getByRole('dialog', { name: 'Appuntamento CRM · Elena Locale', exact: true });
