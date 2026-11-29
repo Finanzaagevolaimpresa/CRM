@@ -1,5 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { timelineMinutes, timelineLanes, romeClockChangeDay } from '../src/lib/calendar-timeline';
+
+test('timeline clips at Rome midnights and separates overlapping visual labels without inventing a legacy duration', () => {
+  assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-30T08:00:00Z'), new Date('2026-11-30T09:00:00Z')), { start: 540, end: 600 });
+  assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-30T08:00:00Z'), null), { start: 540, end: 576 });
+  assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-29T22:00:00Z'), new Date('2026-11-30T01:00:00Z')), { start: 0, end: 120 });
+  const positions = timelineLanes([{ start: 540, end: 600 }, { start: 570, end: 630 }, { start: 600, end: 660 }, { start: 660, end: 720 }]);
+  assert.deepEqual(positions, [{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }, { lane: 0, lanes: 2 }, { lane: 0, lanes: 1 }]);
+});
+test('clock-change days use an ordered list instead of a misleading 24-hour timeline', () => {
+  assert(romeClockChangeDay('2026-03-29')); assert(romeClockChangeDay('2026-10-25'));
+  assert(!romeClockChangeDay('2026-11-30')); assert(!romeClockChangeDay('2026-03-30'));
+});
+
 import { calendarWeek, calendarWeekHref, calendarDaySlices, calendarContact, calendarLegacyLabel, calendarAppointmentLabel } from '../src/lib/calendar-week';
 
 test('week navigation is Monday to Sunday in Rome and keeps the selected referent', () => {

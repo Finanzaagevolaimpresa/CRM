@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { CalendarError, intervalsOverlap } from './personal-calendar-contract';
+import { googleAgendaPageSchema, projectGoogleCalendarEvent, type GoogleCalendarAgendaEvent } from './google-calendar-events';
 
 const base = 'https://www.googleapis.com/calendar/v3';
 const busySchema = z.object({ start: z.string().datetime({ offset: true }), end: z.string().datetime({ offset: true }) });
@@ -35,6 +36,42 @@ export class GoogleCalendarAdapter {
     const calendar = body.calendars[this.auth.calendarId];
     if (!calendar || calendar.errors?.length || !calendar.busy) throw new CalendarError('UNCERTAIN');
     return calendar.busy.map(row => ({ startsAt: new Date(row.start), endsAt: new Date(row.end) }));
+  }
+  /** Read-only weekly agenda. The caller must separately authorize detail
+   * access for this credential's owner; free/busy remains the booking check. */
+  async listAgenda(startsAt: Date, endsAt: Date): Promise<GoogleCalendarAgendaEvent[]> {
+    try {
+      const duration = endsAt.getTime() - startsAt.getTime();
+      if (!Number.isFinite(duration) || duration <= 0 || duration > 8 * 86_400_000) throw new CalendarError('INVALID');
+      const events = new Map<string, GoogleCalendarAgendaEvent>(), versions = new Map<string, string>(), tokens = new Set<string>();
+      let token: string | undefined;
+      for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
+        const query = new URLSearchParams({ timeMin: startsAt.toISOString(), timeMax: endsAt.toISOString(),
+          singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false', showHiddenInvitations: 'false',
+          timeZone: 'Europe/Rome', maxResults: '250',
+          fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' });
+        if (token) query.set('pageToken', token);
+        const result = await this.request('/calendars/' + encodeURIComponent(this.auth.calendarId) + '/events?' + query);
+        if (!result.ok) throw new CalendarError('UNCERTAIN');
+        const page = googleAgendaPageSchema.parse(await result.json());
+        for (const raw of page.items) {
+          const event = projectGoogleCalendarEvent(raw);
+          const version = JSON.stringify(event);
+          if (versions.has(raw.id) && versions.get(raw.id) !== version) throw new CalendarError('UNCERTAIN');
+          versions.set(raw.id, version);
+          if (!event || event.startsAt >= endsAt || event.endsAt <= startsAt) continue;
+          events.set(event.id, event);
+        }
+        token = page.nextPageToken;
+        if (!token) return [...events.values()].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+        if (tokens.has(token)) throw new CalendarError('UNCERTAIN');
+        tokens.add(token);
+      }
+      throw new CalendarError('UNCERTAIN');
+    } catch {
+      // Neither raw provider payloads nor page tokens enter errors or logs.
+      throw new CalendarError('UNCERTAIN');
+    }
   }
   async assertAvailable(startsAt: Date, endsAt: Date, ownAppointmentId?: string) {
     const interval = { startsAt, endsAt };

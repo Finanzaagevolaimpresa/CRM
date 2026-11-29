@@ -45,6 +45,17 @@ globalThis.fetch = async function(input, init) {
   if (url.href === 'https://www.googleapis.com/calendar/v3/freeBusy' && init?.method === 'POST') {
     record('AVAILABILITY_READ'); return json({ calendars: { 'synthetic-calendar@invalid.test': { busy: [] } } });
   }
+  if (url.origin === 'https://www.googleapis.com' && url.pathname === '/calendar/v3/calendars/synthetic-calendar%40invalid.test/events') {
+    assert.equal(init?.method ?? 'GET', 'GET'); assert.equal(init?.body, undefined);
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer SYNTHETIC_ACCESS');
+    for (const [key, value] of Object.entries({ singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false',
+      showHiddenInvitations: 'false', timeZone: 'Europe/Rome', maxResults: '250',
+      fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' }))
+      assert.equal(url.searchParams.get(key), value);
+    const duration = Date.parse(url.searchParams.get('timeMax')) - Date.parse(url.searchParams.get('timeMin'));
+    assert(Number.isFinite(duration) && duration > 0 && duration <= 8 * 86_400_000);
+    record('AGENDA_READ'); return json({ accessRole: 'owner', items: [] });
+  }
   record('EXTERNAL_REQUEST_BLOCKED');
   throw new Error('SYNTHETIC_EXTERNAL_REQUEST_FORBIDDEN');
 };

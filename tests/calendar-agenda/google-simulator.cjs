@@ -13,8 +13,46 @@ assert(['localhost','127.0.0.1'].includes(new URL(process.env.APP_ORIGIN).hostna
 assert(process.env.AGENDA_EVIDENCE);
 const record = event => appendFileSync(join(process.env.AGENDA_EVIDENCE, 'provider-boundary.jsonl'), JSON.stringify({ event }) + '\n');
 const original = globalThis.fetch;
+const sampleEvents = [
+  { id: 'agenda-linked-crm', status: 'confirmed', summary: 'Appuntamento CRM collegato',
+    start: { dateTime: '2030-06-03T07:00:00Z' }, end: { dateTime: '2030-06-03T07:45:00Z' } },
+  { id: 'google-named', status: 'confirmed', summary: 'Incontro Google dimostrativo',
+    description: '<p>Agenda sintetica <b>verificata</b>.</p><img src="https://third.invalid/pixel">Testo sicuro\nEmail: ospite@example.test\nSposta: https://msgsndr.com/widget/booking/synthetic-calendar?event_id=synthetic-booking\nAnnulla: https://msgsndr.com/widget/cancel-booking?event_id=synthetic-booking',
+    hangoutLink: 'https://meet.google.com/abc-defg-hij',
+    organizer: { displayName: 'Referente dimostrativo', email: 'pilota@example.test' },
+    attendees: [{ displayName: 'Ospite di prova', email: 'ospite@example.test', responseStatus: 'accepted' },
+      { displayName: 'Referente dimostrativo', email: 'pilota@example.test', self: true, responseStatus: 'accepted' }],
+    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 30 }] },
+    location: 'Sala dimostrativa', htmlLink: 'https://www.google.com/calendar/event?eid=c3ludGhldGlj&provider_secret=DROP',
+    start: { dateTime: '2030-06-03T09:30:00Z' }, end: { dateTime: '2030-06-03T10:30:00Z' } },
+  { id: 'google-all-day', status: 'confirmed', summary: 'Giornata dimostrativa',
+    start: { date: '2030-06-05' }, end: { date: '2030-06-06' } },
+  { id: 'google-recurring-instance', status: 'confirmed', summary: 'Riunione ricorrente',
+    start: { dateTime: '2030-06-07T08:00:00Z' }, end: { dateTime: '2030-06-07T08:30:00Z' } },
+  { id: 'google-transparent', status: 'tentative', summary: 'Promemoria Google', transparency: 'transparent',
+    start: { dateTime: '2030-06-07T12:00:00Z' }, end: { dateTime: '2030-06-07T12:15:00Z' } },
+  { id: 'google-overlap', status: 'confirmed', summary: 'Incontro contemporaneo',
+    start: { dateTime: '2030-06-03T10:00:00Z' }, end: { dateTime: '2030-06-03T11:00:00Z' } },
+];
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  if (url.origin === 'https://www.googleapis.com' && url.pathname === '/calendar/v3/calendars/agenda-synthetic-primary/events') {
+    assert.equal(init.method ?? 'GET', 'GET'); assert.equal(init.body, undefined);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer agenda-synthetic-access');
+    for (const [key, value] of Object.entries({ singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false',
+      showHiddenInvitations: 'false', timeZone: 'Europe/Rome', maxResults: '250',
+      fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' }))
+      assert.equal(url.searchParams.get(key), value);
+    if (['2030-06-16T22:00:00.000Z', '2030-06-23T22:00:00.000Z'].includes(url.searchParams.get('timeMin'))) {
+      record('SYNTHETIC_EVENTS_UNAVAILABLE'); return Response.json({ error: 'PROVIDER_SECRET_NOT_FOR_UI' }, { status: 503 });
+    }
+    record('SYNTHETIC_EVENTS_READ_ONLY');
+    if (url.searchParams.get('timeMin') !== '2030-06-02T22:00:00.000Z') return Response.json({ accessRole: 'owner', items: [] });
+    const next = url.searchParams.get('pageToken');
+    assert(next === null || next === 'synthetic-second-page');
+    return Response.json({ accessRole: 'owner', items: next ? sampleEvents.slice(2) : sampleEvents.slice(0, 2),
+      ...(next ? {} : { nextPageToken: 'synthetic-second-page' }) });
+  }
   if (url.origin === 'https://www.googleapis.com' && url.pathname === '/calendar/v3/freeBusy' && !url.search) {
     assert.equal(init.method, 'POST'); assert.equal(new Headers(init.headers).get('authorization'), 'Bearer agenda-synthetic-access');
     const body = JSON.parse(init.body);
@@ -23,8 +61,12 @@ globalThis.fetch = async (input, init) => {
     if (body.timeMin === '2030-06-16T22:00:00.000Z') {
       record('SYNTHETIC_FREEBUSY_UNAVAILABLE'); return Response.json({}, { status: 503 });
     }
-    const intervals = [{ start: '2030-06-03T09:30:00Z', end: '2030-06-03T10:30:00Z' },
-      { start: '2030-06-04T22:00:00Z', end: '2030-06-05T22:00:00Z' }];
+    const intervals = [{ start: '2030-06-03T07:00:00Z', end: '2030-06-03T07:45:00Z' },
+      { start: '2030-06-03T09:30:00Z', end: '2030-06-03T11:00:00Z' },
+      { start: '2030-06-04T07:00:00Z', end: '2030-06-04T07:15:00Z' },
+      { start: '2030-06-04T22:00:00Z', end: '2030-06-05T22:00:00Z' },
+      { start: '2030-06-07T08:00:00Z', end: '2030-06-07T08:30:00Z' },
+      { start: '2030-06-24T10:00:00Z', end: '2030-06-24T11:00:00Z' }];
     record('SYNTHETIC_FREEBUSY');
     return Response.json({ calendars: { 'agenda-synthetic-primary': { busy: intervals.filter(row => row.start < body.timeMax && row.end > body.timeMin) } } });
   }

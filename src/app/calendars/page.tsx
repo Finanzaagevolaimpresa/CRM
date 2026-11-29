@@ -7,9 +7,10 @@ import { withTechnicalPage } from '@/lib/technical-surface-guards';
 import { requirePermission } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { leadVisibilityWhere } from '@/lib/core-query-policy';
-import { availabilitySchema, defaultCalendarAvailability, calendarSyncLabels } from '@/lib/personal-calendar-contract';
+import { availabilitySchema, defaultCalendarAvailability, calendarSyncLabels, isLocalCalendarAppointment } from '@/lib/personal-calendar-contract';
 import { canConnectGoogleCalendar, connectedCalendarAdapter } from '@/lib/google-calendar-oauth';
-import { calendarUserId, canViewAllCalendars } from '@/lib/personal-calendar-policy';
+import { calendarUserId, canViewAllCalendars, canReadOwnGoogleAgenda } from '@/lib/personal-calendar-policy';
+import type { GoogleCalendarAgendaEvent } from '@/lib/google-calendar-events';
 import { recordUpdatePermission } from '@/lib/record-update-context';
 import { connectGoogleCalendarAction } from '@/lib/personal-calendar-actions';
 import { isTechnicalAccount } from '@/lib/technical-confidentiality';
@@ -31,33 +32,49 @@ async function CalendarsPage({ searchParams }: { searchParams: Promise<{ user?: 
   const period = { gte: week.from, lt: week.until };
   const [people, calendar, ownCalendar, legacy] = await Promise.all([
     canSelectUser ? prisma.user.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: 'asc' } }) : [],
-    prisma.personalCalendar.findUnique({ where: { userId }, include: { appointments: { where: { startsAt: { lt: period.lt }, endsAt: { gt: period.gte } },
-      select: { leadId: true, startsAt: true, endsAt: true, status: true, syncState: true }, orderBy: { startsAt: 'asc' } } } }),
+    prisma.personalCalendar.findUnique({ where: { userId }, include: { user: { select: { googleCalendarCredential: { select: { userId: true } } } },
+      appointments: { where: { startsAt: { lt: period.lt }, endsAt: { gt: period.gte } },
+      select: { id: true, version: true, leadId: true, startsAt: true, endsAt: true, status: true, syncState: true, externalEventId: true, externalEtag: true }, orderBy: { startsAt: 'asc' } } } }),
     prisma.personalCalendar.findUnique({ where: { userId: actor.userId } }),
     technical ? [] : prisma.lead.findMany({ where: { assignedToId: userId, deletedAt: null, nextActionDate: period },
       select: { id: true, setterNextKind: true, nextActionDate: true }, orderBy: { nextActionDate: 'asc' } }),
   ]);
   const visible = new Map((technical ? [] : await prisma.lead.findMany({ where: { id: { in: [...(calendar?.appointments.map(row => row.leadId) ?? []), ...legacy.map(row => row.id)] }, deletedAt: null, AND: [leadVisibilityWhere(actor)] },
-    select: { id: true, firstName: true, lastName: true, companyName: true } })).map(row => [row.id, row]));
+    select: { id: true, firstName: true, lastName: true, companyName: true, updatedAt: true } })).map(row => [row.id, row]));
   const managed = new Set(calendar?.appointments.filter(row => row.status === 'BOOKED').map(row => row.leadId) ?? []);
   const entries: CalendarAgendaEntry[] = [
-    ...(calendar?.appointments ?? []).map(row => ({ startsAt: row.startsAt, endsAt: row.endsAt, status: row.status,
-      kind: calendarAppointmentLabel(row.status), syncLabel: row.syncState === 'LOCAL' ? 'Salvato nel CRM' : calendarSyncLabels[row.syncState] ?? 'Da verificare', ...calendarContact(visible.get(row.leadId)) })),
+    ...(calendar?.appointments ?? []).map(row => {
+      const lead = visible.get(row.leadId), local = Boolean(calendar && !calendar.user.googleCalendarCredential && isLocalCalendarAppointment(calendar, row));
+      return { startsAt: row.startsAt, endsAt: row.endsAt, status: row.status,
+      kind: calendarAppointmentLabel(row.status), googleEventId: row.externalEventId,
+      syncLabel: row.syncState === 'LOCAL' ? 'Salvato nel CRM' : calendarSyncLabels[row.syncState] ?? 'Da verificare', ...calendarContact(lead),
+      ...(lead && calendar ? { appointment: { id: row.id, leadId: lead.id, leadVersion: lead.updatedAt.toISOString(), calendarId: calendar.id,
+        version: row.version, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(), status: row.status,
+        referent: selectedUser.name, local, canEdit: local && row.status === 'BOOKED' && recordUpdatePermission(actor, 'lead.write') } } : {}) };
+    }),
     ...legacy.filter(row => row.nextActionDate && !managed.has(row.id)).map(row => ({ startsAt: row.nextActionDate!, endsAt: null,
       status: 'NEXT_ACTION', kind: calendarLegacyLabel(row.setterNextKind), syncLabel: null, ...calendarContact(visible.get(row.id)) })),
   ];
   const availability = availabilitySchema.safeParse(ownCalendar?.availability);
   const selectedAvailability = availabilitySchema.safeParse(calendar?.availability);
   let googleBusy: { startsAt: Date; endsAt: Date }[] | null = null;
+  let googleEvents: GoogleCalendarAgendaEvent[] | null = null;
+  const ownGoogleDetails = canReadOwnGoogleAgenda(actor, userId, process.env.GOOGLE_CALENDAR_PILOT_USER_ID);
   if (calendar?.mode === 'GOOGLE') {
-    try { googleBusy = await (await connectedCalendarAdapter(prisma, userId)).freeBusy(period.gte, period.lt); }
+    try {
+      const adapter = await connectedCalendarAdapter(prisma, userId);
+      [googleBusy, googleEvents] = await Promise.all([
+        adapter.freeBusy(period.gte, period.lt).catch(() => null),
+        ownGoogleDetails ? adapter.listAgenda(period.gte, period.lt).catch(() => null) : null,
+      ]);
+    }
     catch { /* Unavailable is distinct from a free calendar; no provider details reach the page. */ }
   }
   const weekdays = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
   const bandTime = (minute: number) => String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
   return <div className="crm-space-y-6"><PageHeader title="Calendari" description="Appuntamenti e richiami per persona. Date e fasce Europe/Rome." />
     <form className="flex flex-wrap items-center gap-3">
-      {canSelectUser && <div className="flex items-center gap-1"><label htmlFor="calendar-user-filter" className="font-bold">Utente</label><select id="calendar-user-filter" name="user" defaultValue={userId} className="rounded border p-2">{people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></div>}
+      {canSelectUser && <div className="flex min-w-0 max-w-full items-center gap-1"><label htmlFor="calendar-user-filter" className="font-bold">Utente</label><select id="calendar-user-filter" name="user" defaultValue={userId} className="min-w-0 flex-1 rounded border p-2">{people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</select></div>}
       <label className="font-bold">Settimana dal <input type="date" name="date" defaultValue={week.startDate} className="rounded border p-2" /></label>
       <button className="font-bold underline">Mostra calendario</button>
     </form>
@@ -68,9 +85,12 @@ async function CalendarsPage({ searchParams }: { searchParams: Promise<{ user?: 
     </nav>
     <Card title="Appuntamenti e richiami">
       <p className="mb-2 font-bold text-fai-navy">{selectedUser.name} · {new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'long' }).format(week.from)} – {new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'long' }).format(new Date(week.until.getTime() - 1))}</p>
-      <p className="mb-4 text-sm text-slate-600">Europe/Rome · Seleziona il nome per aprire la scheda. Gli impegni riservati e le occupazioni Google non mostrano dettagli.</p>
-      {!entries.length && <EmptyState title="Nessun appuntamento">Nessun appuntamento o richiamo CRM in questa settimana. Per fissarne uno, apri la scheda Lead autorizzata.</EmptyState>}
-      <CalendarWeekGrid week={week} entries={entries} googleBusy={googleBusy} today={romeDateTimeInput(now).slice(0, 10)} />
+      <p className="mb-4 text-sm text-slate-600">Europe/Rome · Seleziona il contatto CRM per aprire la scheda.
+        {ownGoogleDetails ? ' Seleziona un evento Google per dettagli, partecipanti, Meet e copia. Gli eventi Google sono in consultazione.' : ' Gli impegni riservati e le occupazioni Google non mostrano dettagli.'}
+        {' Apri un appuntamento CRM per i dettagli e le azioni consentite. Modifica e annullamento da questa agenda riguardano soltanto appuntamenti locali.'}</p>
+      {!entries.length && !googleEvents?.length && <EmptyState title="Nessun appuntamento CRM">Nessun appuntamento o richiamo CRM in questa settimana. Per fissarne uno, apri la scheda Lead autorizzata.</EmptyState>}
+      {ownGoogleDetails && calendar?.mode === 'GOOGLE' && googleEvents === null && <p role="status" className="mb-4">Dettagli degli eventi Google non disponibili. Le eventuali occupazioni restano anonime: riprova la lettura del calendario.</p>}
+      <CalendarWeekGrid week={week} entries={entries} googleBusy={googleBusy} googleEvents={googleEvents} today={romeDateTimeInput(now).slice(0, 10)} />
     </Card>
     <Card title="Fasce del referente">
       <p className="mb-3 font-bold">{selectedUser.name} · Europe/Rome</p>
@@ -82,7 +102,9 @@ async function CalendarsPage({ searchParams }: { searchParams: Promise<{ user?: 
     <Card title="Disponibilità">
       <p>Le occupazioni CRM sono riportate in Appuntamenti e richiami.</p>
       {calendar?.mode === 'GOOGLE' ? googleBusy === null ? <p role="status">Disponibilità Google non verificabile. Non considerare libere le fasce finché il collegamento non è verificato.</p>
-        : googleBusy.length ? <p className="mt-3 font-bold">Occupazioni Google · senza dettagli degli eventi. Le trovi nella griglia come «Occupato».</p> : <p>Nessuna occupazione Google nella settimana selezionata.</p>
+        : googleBusy.length ? <p className="mt-3 font-bold">{googleEvents !== null
+          ? 'Disponibilità Google aggiornata. Seleziona i tuoi eventi nella griglia per i dettagli. Le occupazioni senza dettagli restano indicate come «Occupato».'
+          : 'Occupazioni Google · senza dettagli degli eventi. Le trovi nella griglia come «Occupato».'}</p> : <p>Nessuna occupazione Google nella settimana selezionata.</p>
         : <p>Calendario locale: la disponibilità si verifica sulle fasce e sugli impegni CRM. Google Calendar non è collegato.</p>}
     </Card>
     <Card title="Le mie fasce"><PersonalCalendarAvailability initial={availability.success ? availability.data : defaultCalendarAvailability} /></Card>
