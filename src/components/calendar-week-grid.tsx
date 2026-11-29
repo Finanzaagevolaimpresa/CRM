@@ -4,6 +4,7 @@ import { calendarDaySlices, type CalendarAgendaEntry, type CalendarWeek } from '
 import { timelineMinutes, timelineLanes, romeClockChangeDay } from '@/lib/calendar-timeline';
 import { googleCalendarEventDetails, uncoveredGoogleBusy, type GoogleCalendarAgendaEvent } from '@/lib/google-calendar-events';
 import { GoogleCalendarEventCard } from './google-calendar-event-card';
+import { CrmCalendarEventCard } from './crm-calendar-event-card';
 import { CalendarAgendaView } from './calendar-agenda-view';
 import styles from './calendar-week-grid.module.css';
 
@@ -42,6 +43,8 @@ export function CalendarWeekGrid({ week, entries, googleBusy, googleEvents = nul
         <p className={styles.kind}>{entry.kind}{continuation ? ' · continua' : ''}</p>
         {entry.company && <p className={styles.company}>{entry.company}</p>}
         {entry.syncLabel && <p className={styles.detail}>{entry.syncLabel}</p>}
+        {entry.appointment && entry.href && entry.contact && <CrmCalendarEventCard key={entry.appointment.id} appointment={entry.appointment}
+          contact={entry.contact} company={entry.company} href={entry.href} />}
         {linked.has(index) && <GoogleCalendarEventCard linked event={googleCalendarEventDetails(linked.get(index)!)} time={time} continuation={continuation} />}
       </article>));
     google.forEach((entry, index) => add(entry.startsAt, entry.endsAt, 'google-' + index, (time, continuation) =>

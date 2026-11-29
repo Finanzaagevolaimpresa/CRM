@@ -16,9 +16,11 @@ async function contextFor(browser: Browser, id: string) {
 }
 async function schedulingState() {
   return JSON.stringify(await Promise.all([
-    db.leadAppointment.findMany({ orderBy: { id: 'asc' } }), db.personalCalendar.findMany({ orderBy: { id: 'asc' } }),
+    // The added write scenario has one explicitly named synthetic target. All
+    // pre-existing read-only fixtures retain the original before/after proof.
+    db.leadAppointment.findMany({ where: { leadId: { not: 'agenda-local-edit' } }, orderBy: { id: 'asc' } }), db.personalCalendar.findMany({ orderBy: { id: 'asc' } }),
     db.googleCalendarCredential.findMany({ orderBy: { userId: 'asc' } }), db.googleCalendarOAuthState.findMany({ orderBy: { stateHash: 'asc' } }),
-    db.lead.findMany({ where: { id: { startsWith: 'agenda-' } }, orderBy: { id: 'asc' } }),
+    db.lead.findMany({ where: { id: { startsWith: 'agenda-', not: 'agenda-local-edit' } }, orderBy: { id: 'asc' } }),
   ]));
 }
 let before: string;
@@ -46,6 +48,12 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     expect(await busy.allTextContents()).not.toContain('Ada Esempio');
     await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(6);
     await expect(appointment.getByRole('button', { name: 'Dettagli Google', exact: true })).toHaveCount(1);
+    await appointment.getByRole('button', { name: 'Apri appuntamento', exact: true }).click();
+    const crmDialog = page.getByRole('dialog', { name: 'Appuntamento CRM · Ada Esempio', exact: true });
+    await expect(crmDialog).toContainText('appuntamento collegato');
+    await expect(crmDialog.getByRole('button', { name: 'Modifica appuntamento', exact: true })).toHaveCount(0);
+    await expect(crmDialog.getByRole('button', { name: 'Annulla appuntamento', exact: true })).toHaveCount(0);
+    await crmDialog.getByRole('button', { name: 'Chiudi', exact: true }).click();
     await expect(grid.getByRole('button', { name: 'Appuntamento CRM collegato', exact: true })).toHaveCount(0);
     const named = grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Incontro Google dimostrativo', exact: true }) });
     await expect(named).toContainText('11:30 – 12:30');
@@ -81,6 +89,8 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await dialog.getByRole('button', { name: 'Copia dettagli', exact: true }).click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toContain('Incontro Google dimostrativo'); expect(copied).toContain('ospite@example.test');
+    await dialog.getByRole('button', { name: 'Copia link evento', exact: true }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://www.google.com/calendar/event?eid=c3ludGhldGlj');
     const original = dialog.getByRole('link', { name: 'Apri in Google Calendar ↗', exact: true });
     await expect(original).toHaveAttribute('href', 'https://www.google.com/calendar/event?eid=c3ludGhldGlj');
     await expect(original).toHaveAttribute('target', '_blank'); await expect(original).toHaveAttribute('rel', 'noopener noreferrer');
@@ -141,6 +151,7 @@ test('Admin and the configured Setter select all referents, preserve the selecti
       else {
         await expect(page.getByText('Impegno riservato', { exact: true }).first()).toBeVisible();
         await expect(page.locator('main a[href="/leads/agenda-booked"]')).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Apri appuntamento', exact: true })).toHaveCount(0);
         const html = await page.content();
         for (const secret of ['Ada Esempio', 'Officina Dimostrativa', 'AGENDA_PRIVATE_NOTE_EXCLUDED']) expect(html).not.toContain(secret);
         const flight = await context.request.get('/calendars?date=' + agendaDate + '&user=' + agendaIds.pilot, { headers: { RSC: '1' } });
@@ -173,6 +184,7 @@ test('other profiles remain own-only; technical assignments and office retain th
         expect(await page.content()).not.toContain(agendaPrivateMarker);
         expect(await page.content()).not.toContain('agenda-technical-private');
         await expect(page.locator('main a[href^="/leads/"]')).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Apri appuntamento', exact: true })).toHaveCount(0);
         await page.goto('/assignments');
         await expect(page.getByRole('heading', { name: 'Le mie assegnazioni', exact: true })).toBeVisible();
         await expect(page.getByRole('link', { name: 'Pratica agenda assegnata', exact: true })).toBeVisible();
@@ -203,5 +215,78 @@ test('an unavailable Google event list preserves anonymous busy time and never p
     await expect(page.getByText('Nessuna occupazione Google nella settimana selezionata.', { exact: true })).toHaveCount(0);
     expect(await page.content()).not.toContain('PROVIDER_SECRET_NOT_FOR_UI');
     await page.screenshot({ path: info.outputPath('google-details-unavailable.png'), fullPage: true });
+  } finally { await context.close(); }
+});
+
+test('CRM local event opens, copies, rejects a busy slot, moves once and cancels with confirmation; direct provider-bound edits are denied', async ({ browser }, info) => {
+  const context = await contextFor(browser, agendaIds.setter), page = await context.newPage();
+  const read = () => db.leadAppointment.findUniqueOrThrow({ where: { leadId: 'agenda-local-edit' } });
+  try {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.goto('/calendars?date=' + agendaDate);
+    await page.getByRole('button', { name: 'Giorno', exact: true }).click();
+    const card = page.locator('article[data-calendar-entry="crm"]').filter({ has: page.getByRole('link', { name: 'Elena Locale', exact: true }) });
+    const dialog = page.getByRole('dialog', { name: 'Appuntamento CRM · Elena Locale', exact: true });
+    const open = async () => {
+      if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Chiudi', exact: true }).click();
+      await card.getByRole('button', { name: 'Apri appuntamento', exact: true }).focus();
+      await page.keyboard.press('Enter'); await expect(dialog).toBeVisible();
+    };
+    await open();
+    await expect(dialog).toContainText('appuntamento locale');
+    await expect(dialog.getByRole('link', { name: 'Apri scheda Lead', exact: true })).toHaveAttribute('href', '/leads/agenda-local-edit');
+    await dialog.getByRole('button', { name: 'Copia dettagli', exact: true }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Elena Locale');
+    await dialog.getByRole('button', { name: 'Copia link scheda', exact: true }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(origin + '/leads/agenda-local-edit');
+    const initial = await read();
+    await dialog.getByRole('button', { name: 'Modifica appuntamento', exact: true }).click();
+    await dialog.getByLabel('Data e ora di Roma', { exact: true }).fill('2030-06-03T11:00');
+    await dialog.getByRole('button', { name: 'Salva modifica', exact: true }).click();
+    await expect(dialog.getByRole('status')).toHaveText('La fascia è occupata. Scegli un altro orario.');
+    expect(await read()).toEqual(initial);
+    await dialog.getByLabel('Data e ora di Roma', { exact: true }).fill('2030-06-03T12:00');
+    await dialog.getByLabel('Durata (minuti)', { exact: true }).fill('45');
+    await page.screenshot({ path: info.outputPath('crm-appointment-edit-desktop.png'), fullPage: false });
+    await dialog.getByRole('button', { name: 'Salva modifica', exact: true }).click();
+    await expect.poll(async () => (await read()).startsAt.toISOString()).toBe('2030-06-03T10:00:00.000Z');
+    await expect(card).toContainText('12:00 – 12:45');
+    expect((await read()).id).toBe(initial.id); expect((await read()).version).toBe(initial.version + 1);
+    await open(); await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await dialog.getByRole('button', { name: 'Annulla appuntamento', exact: true }).click();
+    await expect(dialog.getByLabel('Conferma annullamento')).toContainText('non verranno modificati calendari esterni');
+    await page.screenshot({ path: info.outputPath('crm-appointment-cancel-mobile.png'), fullPage: false });
+    await dialog.getByRole('button', { name: 'Mantieni appuntamento', exact: true }).click();
+    expect((await read()).status).toBe('BOOKED');
+    await dialog.getByRole('button', { name: 'Annulla appuntamento', exact: true }).click();
+    const requestPromise = page.waitForRequest(req => req.method() === 'POST' && Boolean(req.headers()['next-action']));
+    await dialog.getByRole('button', { name: 'Conferma annullamento', exact: true }).click();
+    const request = await requestPromise, requestHeaders = await request.allHeaders();
+    await expect.poll(async () => (await read()).status).toBe('CANCELLED');
+    const cancelled = await read();
+    expect(cancelled.version).toBe(initial.version + 2); expect(cancelled.syncState).toBe('LOCAL');
+    expect(cancelled.externalEventId).toBeNull(); expect(cancelled.externalEtag).toBeNull();
+    const headers = { 'Next-Action': requestHeaders['next-action'], 'Content-Type': requestHeaders['content-type'], Origin: origin };
+    const replay = await context.request.post(request.url(), { headers, data: request.postDataBuffer()! });
+    expect(replay.status()).toBe(200); expect(await read()).toEqual(cancelled);
+    expect(await db.leadAppointment.count({ where: { leadId: 'agenda-local-edit' } })).toBe(1);
+    expect((await db.lead.findUniqueOrThrow({ where: { id: 'agenda-local-edit' } })).nextActionDate).toBeNull();
+    for (const event of ['lead_appointment_rescheduled', 'lead_appointment_cancelled'])
+      expect(await db.auditLog.count({ where: { entityType: 'Lead', entityId: 'agenda-local-edit', event } })).toBe(1);
+    await page.reload(); await expect(card).toContainText('Annullato'); await open();
+    await expect(dialog.getByRole('button', { name: 'Annulla appuntamento', exact: true })).toHaveCount(0);
+
+    const pilot = await contextFor(browser, agendaIds.pilot);
+    try {
+      const bound = await db.leadAppointment.findUniqueOrThrow({ where: { leadId: 'agenda-booked' } });
+      const lead = await db.lead.findUniqueOrThrow({ where: { id: bound.leadId } });
+      const response = await pilot.request.post(origin + '/calendars?date=' + agendaDate, { headers, data: JSON.stringify([{
+        id: bound.id, leadId: lead.id, calendarId: bound.calendarId, expectedVersion: bound.version,
+        leadVersion: lead.updatedAt.toISOString(), operation: 'CANCEL', startLocal: '2030-06-03T09:00', durationMinutes: 45,
+      }]) });
+      expect(await response.text()).toContain('Calendario o scheda non autorizzati.');
+      expect(await db.leadAppointment.findUniqueOrThrow({ where: { id: bound.id } })).toEqual(bound);
+    } finally { await pilot.close(); }
   } finally { await context.close(); }
 });

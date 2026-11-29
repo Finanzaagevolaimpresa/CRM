@@ -1,5 +1,7 @@
 # Prenotazioni Google e HighLevel: dipendenza della PR267
 
+> Storico superato dal chiarimento diretto di Antonio del 29 novembre 2026: GoHighLevel e LeadConnector sono fuori perimetro, incluse lettura, browser, API e scritture indirette via sincronizzazione. Il percorso sotto è conservato come provenienza e **non è un piano da eseguire**. Il perimetro corrente è [Calendari CRM](calendar-crm-actions.md).
+
 Antonio ha richiesto che modifica, duplicazione e cancellazione dal CRM restino coerenti anche con la prenotazione HighLevel. La sola consultazione di Google non soddisfa questo requisito.
 
 ## Evidenza acquisita e limite

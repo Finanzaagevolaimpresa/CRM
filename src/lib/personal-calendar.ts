@@ -6,7 +6,7 @@ import { isTechnicalAccount } from './technical-confidentiality';
 import { currentRecordUpdateUser, recordUpdatePermission } from './record-update-context';
 import { updateActor } from './record-updates';
 import { nextConcurrencyTimestamp, withSerializableTransaction } from './serializable';
-import { appointmentCommandSchema, appointmentInterval, availabilitySchema, CalendarError, intervalsOverlap, withinAvailability, assertVideoNextActionUnchanged } from './personal-calendar-contract';
+import { appointmentCommandSchema, appointmentInterval, availabilitySchema, CalendarError, intervalsOverlap, withinAvailability, assertVideoNextActionUnchanged, isLocalCalendarAppointment } from './personal-calendar-contract';
 import type { GoogleCalendarAdapter } from './google-calendar-adapter';
 import { stopPendingWorkflowExecutions, stopStaleWorkflowEnrollments } from './workflow-executions';
 import { captureWorkflowOperationalEventAfterCommit } from './workflow-operational-capture';
@@ -45,6 +45,17 @@ export async function saveLeadAppointment(db: PrismaClient, claimed: AuthSession
   return saved;
 }
 
+/** Agenda editing is restricted to an existing, wholly local CRM appointment.
+ * It never constructs a provider adapter, schedules sync or creates an event. */
+export async function updateLocalCalendarAppointment(db: PrismaClient, claimed: AuthSession, raw: unknown) {
+  const saved = await withSerializableTransaction(db, async tx => {
+    const auth = await updateActor(tx, claimed);
+    return saveLeadAppointmentInTransaction(tx, auth, raw, undefined, { existingLocalOnly: true });
+  }, { timeout: 30_000 });
+  await captureSavedAppointment(db, saved);
+  return saved;
+}
+
 /** Every entry point takes this lock before the Lead lock. A callback that
  * completes/cancels an existing appointment follows the same ordering. */
 export async function lockAppointmentCalendar(tx: Prisma.TransactionClient, leadId: string, requestedCalendarId?: string) {
@@ -63,9 +74,11 @@ export async function captureSavedAppointment(db: PrismaClient, saved: { id: str
  * This is the single reservation command; callers may include their interaction
  * receipt in the same transaction. It never writes to Google. */
 export async function saveLeadAppointmentInTransaction(tx: Prisma.TransactionClient,
-  auth: Pick<Awaited<ReturnType<typeof updateActor>>, 'actor' | 'finish'>, raw: unknown, provider?: GoogleCalendarAdapter) {
+  auth: Pick<Awaited<ReturnType<typeof updateActor>>, 'actor' | 'finish'>, raw: unknown, provider?: GoogleCalendarAdapter,
+  scope?: { existingLocalOnly: true }) {
     const input = appointmentCommandSchema.parse(raw);
     if (isTechnicalAccount(auth.actor) || !recordUpdatePermission(auth.actor, 'lead.write')) throw new CalendarError('DENIED');
+    if (scope?.existingLocalOnly && !recordUpdatePermission(auth.actor, 'lead.read')) throw new CalendarError('DENIED');
     // A shared calendar lock serializes reservations for different leads as well
     // as two edits of the same lead. The transaction also protects local queues.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'fai-calendar:' + input.calendarId}, 0))`;
@@ -77,6 +90,9 @@ export async function saveLeadAppointmentInTransaction(tx: Prisma.TransactionCli
     const owner = await currentRecordUpdateUser(tx, calendar.userId);
     if (!owner || !recordUpdatePermission(owner, 'lead.read')) throw new CalendarError('DENIED');
     const current = await tx.leadAppointment.findUnique({ where: { leadId: lead.id } });
+    if (scope?.existingLocalOnly && (!current || !isLocalCalendarAppointment(calendar, current)
+      || (input.operation === 'BOOK' && current.status !== 'BOOKED')
+      || await tx.googleCalendarCredential.count({ where: { userId: calendar.userId } }))) throw new CalendarError('DENIED');
     if (current && (current.id !== input.id || current.calendarId !== calendar.id)) throw new CalendarError('STALE');
     const interval = input.operation === 'BOOK' ? appointmentInterval(input.startLocal, input.durationMinutes) : null;
     if (current && ((input.operation === 'CANCEL' && current.status === 'CANCELLED')

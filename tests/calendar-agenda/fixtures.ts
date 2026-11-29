@@ -29,6 +29,15 @@ export async function provisionAgenda(db: PrismaClient) {
     refreshTokenCiphertext: encryptCalendarSecret('agenda-synthetic-refresh', 'refresh:' + agendaIds.pilot, key),
     expiresAt: new Date(Date.now() + 86_400_000), scopes: 'synthetic-test-only' }, update: {} });
   const technicalCalendar = await db.personalCalendar.findUniqueOrThrow({ where: { userId: agendaIds.technical } });
+  const localCalendar = await db.personalCalendar.findUniqueOrThrow({ where: { userId: agendaIds.setter } });
+  for (const [suffix, firstName, hour, sequence] of [['edit', 'Elena', '08:00', '11'], ['busy', 'Davide', '09:00', '12']]) {
+    const id = 'agenda-local-' + suffix, startsAt = new Date('2030-06-03T' + hour + ':00Z');
+    await db.lead.upsert({ where: { id }, create: { id, firstName, lastName: 'Locale', companyName: 'Studio di prova locale',
+      assignedToId: agendaIds.setter, setterNextKind: 'VIDEO', nextActionDate: startsAt }, update: {} });
+    await db.leadAppointment.upsert({ where: { leadId: id }, create: { id: 'f0000000-2030-4000-8000-' + sequence.padStart(12, '0'),
+      leadId: id, calendarId: localCalendar.id, startsAt, endsAt: new Date(startsAt.getTime() + 30 * 60_000), status: 'BOOKED',
+      createdById: agendaIds.setter, updatedById: agendaIds.setter }, update: {} });
+  }
   const rows = [
     { id: 'agenda-booked', firstName: 'Ada', lastName: 'Esempio', companyName: 'Officina Dimostrativa', day: '03', hour: '07:00', status: 'BOOKED', calendar: pilotCalendar.id },
     { id: 'agenda-cancelled', firstName: 'Luca', lastName: 'Demo', companyName: 'Laboratorio Sintetico', day: '05', hour: '08:00', status: 'CANCELLED', calendar: pilotCalendar.id },

@@ -18,6 +18,13 @@ export const appointmentCommandSchema = z.object({
   operation: z.enum(['BOOK', 'CANCEL']), startLocal: z.string().max(19), durationMinutes: z.number().int().min(15).max(180),
 }).strict();
 export type AppointmentCommand = z.infer<typeof appointmentCommandSchema>;
+/** These agenda commands must not enqueue a change to a connected calendar.
+ * A LOCAL label alone is insufficient after a previous provider connection. */
+export function isLocalCalendarAppointment(calendar: { mode: string; googleCalendarId: string | null; credentialReference: string | null },
+  appointment: { syncState: string; externalEventId: string | null; externalEtag: string | null }): boolean {
+  return calendar.mode === 'LOCAL' && calendar.googleCalendarId === null && calendar.credentialReference === null
+    && appointment.syncState === 'LOCAL' && appointment.externalEventId === null && appointment.externalEtag === null;
+}
 export class CalendarError extends Error {
   constructor(readonly code: 'DENIED' | 'STALE' | 'BUSY' | 'OUTSIDE_HOURS' | 'INVALID' | 'UNCONNECTED' | 'UNCERTAIN') { super(code); }
 }

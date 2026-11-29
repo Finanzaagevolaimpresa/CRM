@@ -75,4 +75,14 @@
 .people li span { color: #596b7b; font-size: .8rem; }
 .copyStatus { min-height: 1.5rem; margin-top: .8rem; font-size: .85rem; color: #267c69; }
 .eventDialog { user-select: text; }
+.appointment { position: relative; }
+.appointment:has(.crmActions) > .time { padding-right: 1.7rem; }
+.eventMenu { position: absolute; top: .15rem; right: .2rem; border: 1px solid #82afc7; border-radius: 5px; padding: 0 .3rem; font-size: 1.1rem; line-height: 1.1; cursor: pointer; background: white; color: #102e54; }
+.eventMenu:focus-visible { outline: 3px solid #00758c; outline-offset: 2px; }
+.appointmentEditor { margin-top: 1.25rem; display: grid; gap: .65rem; font-size: .9rem; }
+.appointmentEditor h3, .appointmentEditor label { font-weight: 800; }
+.appointmentEditor input { width: 100%; min-width: 0; border: 1px solid #82afc7; border-radius: 8px; padding: .65rem; }
+.appointmentEditor input:focus-visible { outline: 3px solid #00758c; outline-offset: 2px; }
+.appointmentEditor p { color: #496780; line-height: 1.5; }
+.eventDialog button:disabled { cursor: wait; opacity: .65; }
 @media (max-width: 640px) { .header h3 { display: block; } .weekday { display: block; margin-bottom: .3rem; } .eventDialog { padding: 1rem; } }
