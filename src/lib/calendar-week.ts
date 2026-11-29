@@ -47,7 +47,7 @@ export function calendarDaySlices(week: CalendarWeek, startsAt: Date, endsAt: Da
   });
 }
 export type CalendarAgendaEntry = { startsAt: Date; endsAt: Date | null; kind: string; status: string;
-  syncLabel: string | null; contact: string | null; company: string | null; href: string | null };
+  syncLabel: string | null; contact: string | null; company: string | null; href: string | null; googleEventId?: string | null };
 type VisibleLead = { id: string; firstName: string; lastName: string; companyName: string | null };
 /** This projection receives only the Lead rows admitted by the existing reader.
  * Hidden entries carry no Lead identifiers or private strings into HTML/RSC. */

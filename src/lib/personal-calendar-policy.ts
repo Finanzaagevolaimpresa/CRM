@@ -15,6 +15,12 @@ export function calendarPilotAllowed(actor: CalendarActor, pilotUserId: string |
     && recordUpdatePermission(actor, 'lead.read');
 }
 
+/** All-referent consultation grants availability only, never Google details. */
+export function canReadOwnGoogleAgenda(actor: CalendarActor, selectedUserId: string,
+  pilotUserId: string | null | undefined): boolean {
+  return selectedUserId === actor.userId && calendarPilotAllowed(actor, pilotUserId);
+}
+
 /** Calendar consultation does not grant access to another person's lead data. */
 export function canViewAllCalendars(actor: CalendarActor,
   environment: Readonly<Record<string, string | undefined>> = process.env): boolean {

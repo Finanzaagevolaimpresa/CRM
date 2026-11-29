@@ -43,6 +43,7 @@ export async function provisionAgenda(db: PrismaClient) {
     assert.equal(lead.firstName, row.firstName);
     await db.leadAppointment.upsert({ where: { leadId: lead.id }, create: { id: 'f0000000-2030-4000-8000-' + String(index + 1).padStart(12, '0'),
       leadId: lead.id, calendarId: row.calendar, startsAt, endsAt: new Date(startsAt.getTime() + 45 * 60_000), status: row.status,
+      externalEventId: row.id === 'agenda-booked' ? 'agenda-linked-crm' : null,
       createdById: agendaIds.setter, updatedById: agendaIds.setter }, update: {} });
     // Completed/cancelled cases no longer carry the matching upcoming action.
     if (row.status !== 'BOOKED') await db.lead.update({ where: { id: lead.id }, data: { nextActionDate: null } });

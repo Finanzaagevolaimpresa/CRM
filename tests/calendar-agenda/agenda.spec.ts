@@ -17,6 +17,7 @@ async function contextFor(browser: Browser, id: string) {
 async function schedulingState() {
   return JSON.stringify(await Promise.all([
     db.leadAppointment.findMany({ orderBy: { id: 'asc' } }), db.personalCalendar.findMany({ orderBy: { id: 'asc' } }),
+    db.googleCalendarCredential.findMany({ orderBy: { userId: 'asc' } }), db.googleCalendarOAuthState.findMany({ orderBy: { stateHash: 'asc' } }),
     db.lead.findMany({ where: { id: { startsWith: 'agenda-' } }, orderBy: { id: 'asc' } }),
   ]));
 }
@@ -24,7 +25,7 @@ let before: string;
 test.beforeAll(async () => { await assertAiOrchestratorEphemeralDatabaseIdentity(db); before = await schedulingState(); });
 test.afterAll(async () => { try { expect(await schedulingState()).toBe(before); } finally { await db.$disconnect(); } });
 
-test('commercial week opens the authorized named Lead, keeps Google anonymous, and navigates empty and unavailable weeks', async ({ browser }, info) => {
+test('commercial week opens CRM records and own Google details, deduplicates the linked event, and navigates empty and unavailable weeks', async ({ browser }, info) => {
   const context = await contextFor(browser, agendaIds.pilot), page = await context.newPage();
   try {
     await page.goto('/calendars?date=' + agendaDate);
@@ -39,19 +40,40 @@ test('commercial week opens the authorized named Lead, keeps Google anonymous, a
     await expect(grid.locator('article[data-state="CANCELLED"]')).toContainText('Annullato');
     await expect(grid.locator('article[data-state="COMPLETED"]')).toContainText('Svolto');
     const busy = grid.locator('[data-calendar-entry="google"]');
-    await expect(busy).toHaveCount(2); await expect(busy.first()).toContainText('Occupato');
-    await expect(busy.first()).toContainText('11:30 – 12:30');
-    await expect(busy.last()).toContainText('Tutto il giorno');
+    await expect(busy).toHaveCount(1); await expect(busy.first()).toContainText('Occupato');
+    await expect(busy.first()).toContainText('09:00 – 09:15');
     await expect(busy.locator('a')).toHaveCount(0);
     expect(await busy.allTextContents()).not.toContain('Ada Esempio');
+    await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(5);
+    await expect(appointment.getByRole('button', { name: 'Dettagli Google', exact: true })).toHaveCount(1);
+    await expect(grid.getByRole('button', { name: 'Appuntamento CRM collegato', exact: true })).toHaveCount(0);
+    const named = grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Incontro Google dimostrativo', exact: true }) });
+    await expect(named).toContainText('11:30 – 12:30');
+    await expect(grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Giornata dimostrativa', exact: true }) })).toContainText('Tutto il giorno');
+    await expect(grid.getByRole('button', { name: 'Riunione ricorrente', exact: true })).toBeVisible();
+    await expect(grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Promemoria Google', exact: true }) })).toContainText('Disponibile · Da confermare');
     await page.screenshot({ path: info.outputPath('agenda-desktop.png'), fullPage: true });
+    await named.getByRole('button').click();
+    const dialog = page.getByRole('dialog', { name: 'Incontro Google dimostrativo', exact: true });
+    await expect(dialog).toBeVisible(); await expect(dialog).toContainText('Sala dimostrativa');
+    await expect(dialog).toContainText('Agenda sintetica verificata.'); await expect(dialog).toContainText('Europe/Rome');
+    await expect(dialog.locator('img, iframe, script')).toHaveCount(0);
+    const original = dialog.getByRole('link', { name: 'Apri in Google Calendar ↗', exact: true });
+    await expect(original).toHaveAttribute('href', 'https://www.google.com/calendar/event?eid=c3ludGhldGlj');
+    await expect(original).toHaveAttribute('target', '_blank'); await expect(original).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(original).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(await page.content()).not.toContain('provider_secret'); expect(await page.content()).not.toContain('third.invalid');
+    await page.screenshot({ path: info.outputPath('google-event-details-desktop.png'), fullPage: true });
+    await page.keyboard.press('Escape'); await expect(dialog).not.toBeVisible();
+    await named.getByRole('button').focus(); await page.keyboard.press('Enter'); await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Chiudi', exact: true }).click();
     await appointment.getByRole('link', { name: 'Ada Esempio', exact: true }).click();
     await expect(page).toHaveURL(/\/leads\/agenda-booked$/);
     await expect(page.getByRole('heading', { name: 'Appuntamento', exact: true })).toBeVisible();
     await page.goto('/calendars?date=' + agendaDate);
     await page.getByRole('link', { name: 'Settimana successiva →', exact: true }).click();
     await expect(page.locator('input[name="date"]')).toHaveValue('2030-06-10');
-    await expect(page.getByText('Nessun appuntamento', { exact: true })).toBeVisible();
+    await expect(page.getByText('Nessun appuntamento CRM', { exact: true })).toBeVisible();
     await expect(page.locator('[data-calendar-entry]')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('agenda-empty-week.png'), fullPage: true });
     await page.getByRole('link', { name: 'Settimana successiva →', exact: true }).click();
@@ -65,6 +87,9 @@ test('commercial week opens the authorized named Lead, keeps Google anonymous, a
     await page.goto('/calendars?date=' + agendaDate);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole('link', { name: 'Ada Esempio', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Incontro Google dimostrativo', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Incontro Google dimostrativo', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('agenda-mobile.png'), fullPage: true });
   } finally { await context.close(); }
 });
@@ -78,7 +103,12 @@ test('Admin and the configured Setter select all referents, preserve the selecti
       for (const actorId of Object.values(agendaIds)) await expect(people.locator('option[value="' + actorId + '"]')).toHaveCount(1);
       await people.selectOption(agendaIds.pilot); await page.getByRole('button', { name: 'Mostra calendario', exact: true }).click();
       await expect(people).toHaveValue(agendaIds.pilot);
-      await expect(page.locator('[data-calendar-entry="google"]')).toHaveCount(2);
+      await expect(page.locator('[data-calendar-entry="google"]')).toHaveCount(5);
+      await expect(page.locator('[data-calendar-entry="google-event"]')).toHaveCount(0);
+      const restrictedFlight = await context.request.get('/calendars?date=' + agendaDate + '&user=' + agendaIds.pilot, { headers: { RSC: '1' } });
+      for (const secret of ['Incontro Google dimostrativo', 'Sala dimostrativa', 'Agenda sintetica verificata', 'Giornata dimostrativa', 'c3ludGhldGlj']) {
+        expect(await page.content()).not.toContain(secret); expect(await restrictedFlight.text()).not.toContain(secret);
+      }
       if (id === agendaIds.admin) await expect(page.getByRole('link', { name: 'Ada Esempio', exact: true })).toBeVisible();
       else {
         await expect(page.getByText('Impegno riservato', { exact: true }).first()).toBeVisible();
@@ -128,7 +158,22 @@ test('other profiles remain own-only; technical assignments and office retain th
         expect(await page.content()).not.toContain('AGENDA_PRATICA_ALTRUI');
         expect(await page.content()).not.toContain(agendaPrivateMarker);
         expect((await page.request.get('/technical-office/practices/agenda-practice-foreign')).status()).toBe(404);
-      } else await expect(page.getByText('Nessun appuntamento', { exact: true })).toBeVisible();
+      } else await expect(page.getByText('Nessun appuntamento CRM', { exact: true })).toBeVisible();
+      expect(await page.content()).not.toContain('Incontro Google dimostrativo');
     }
   } finally { await Promise.all(contexts.map(context => context.close())); }
+});
+
+test('an unavailable Google event list preserves anonymous busy time and never presents an error payload as event details', async ({ browser }, info) => {
+  const context = await contextFor(browser, agendaIds.pilot), page = await context.newPage();
+  try {
+    await page.goto('/calendars?date=2030-06-24');
+    await expect(page.getByRole('status').filter({ hasText: 'Dettagli degli eventi Google non disponibili.' })).toBeVisible();
+    await expect(page.locator('[data-calendar-entry="google-event"]')).toHaveCount(0);
+    await expect(page.locator('[data-calendar-entry="google"]')).toHaveCount(1);
+    await expect(page.locator('[data-calendar-entry="google"]')).toContainText('12:00 – 13:00');
+    await expect(page.getByText('Nessuna occupazione Google nella settimana selezionata.', { exact: true })).toHaveCount(0);
+    expect(await page.content()).not.toContain('PROVIDER_SECRET_NOT_FOR_UI');
+    await page.screenshot({ path: info.outputPath('google-details-unavailable.png'), fullPage: true });
+  } finally { await context.close(); }
 });
