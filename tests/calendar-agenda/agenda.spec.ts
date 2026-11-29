@@ -44,7 +44,7 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await expect(busy.first()).toContainText('09:00 – 09:15');
     await expect(busy.locator('a')).toHaveCount(0);
     expect(await busy.allTextContents()).not.toContain('Ada Esempio');
-    await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(5);
+    await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(6);
     await expect(appointment.getByRole('button', { name: 'Dettagli Google', exact: true })).toHaveCount(1);
     await expect(grid.getByRole('button', { name: 'Appuntamento CRM collegato', exact: true })).toHaveCount(0);
     const named = grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Incontro Google dimostrativo', exact: true }) });
@@ -53,11 +53,33 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await expect(grid.getByRole('button', { name: 'Riunione ricorrente', exact: true })).toBeVisible();
     await expect(grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Promemoria Google', exact: true }) })).toContainText('Disponibile · Da confermare');
     await page.screenshot({ path: info.outputPath('agenda-desktop.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Giorno', exact: true }).click();
+    await expect(grid.locator(':scope > section')).toHaveCount(1);
+    await expect(page.getByLabel('Giorno visualizzato')).toHaveValue(agendaDate);
+    const concurrent = grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Incontro contemporaneo', exact: true }) });
+    const namedBox = await named.boundingBox(), concurrentBox = await concurrent.boundingBox();
+    expect(namedBox).not.toBeNull(); expect(concurrentBox).not.toBeNull();
+    expect(namedBox!.x + namedBox!.width).toBeLessThanOrEqual(concurrentBox!.x + 1);
+    expect(namedBox!.y).toBeLessThan(concurrentBox!.y);
+    await page.screenshot({ path: info.outputPath('agenda-day-desktop.png'), fullPage: true });
     await named.getByRole('button').click();
     const dialog = page.getByRole('dialog', { name: 'Incontro Google dimostrativo', exact: true });
     await expect(dialog).toBeVisible(); await expect(dialog).toContainText('Sala dimostrativa');
     await expect(dialog).toContainText('Agenda sintetica verificata.'); await expect(dialog).toContainText('Europe/Rome');
     await expect(dialog.locator('img, iframe, script')).toHaveCount(0);
+    await expect(dialog.getByRole('link', { name: 'Partecipa con Google Meet ↗', exact: true })).toHaveAttribute('href', 'https://meet.google.com/abc-defg-hij');
+    await expect(dialog.getByLabel('Partecipanti')).toContainText('Ospite di prova');
+    await expect(dialog.getByLabel('Partecipanti')).toContainText('Confermato');
+    await expect(dialog.getByLabel('Promemoria')).toContainText('30 minuti prima');
+    await expect(dialog.locator('a[href="https://msgsndr.com/widget/booking/synthetic-calendar?event_id=synthetic-booking"]')).toHaveCount(1);
+    await expect(dialog.locator('a[href="https://msgsndr.com/widget/cancel-booking?event_id=synthetic-booking"]')).toHaveCount(1);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await dialog.getByRole('button', { name: 'Copia link Meet', exact: true }).click();
+    await expect(dialog.getByRole('status')).toHaveText('Copiato negli appunti.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('https://meet.google.com/abc-defg-hij');
+    await dialog.getByRole('button', { name: 'Copia dettagli', exact: true }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain('Incontro Google dimostrativo'); expect(copied).toContain('ospite@example.test');
     const original = dialog.getByRole('link', { name: 'Apri in Google Calendar ↗', exact: true });
     await expect(original).toHaveAttribute('href', 'https://www.google.com/calendar/event?eid=c3ludGhldGlj');
     await expect(original).toHaveAttribute('target', '_blank'); await expect(original).toHaveAttribute('rel', 'noopener noreferrer');
@@ -67,6 +89,10 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await page.keyboard.press('Escape'); await expect(dialog).not.toBeVisible();
     await named.getByRole('button').focus(); await page.keyboard.press('Enter'); await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Chiudi', exact: true }).click();
+    await page.getByLabel('Giorno visualizzato').selectOption('2030-06-09');
+    await expect(page.getByText('Nessun impegno', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Settimana', exact: true }).click();
+    await expect(grid.locator(':scope > section')).toHaveCount(7);
     await appointment.getByRole('link', { name: 'Ada Esempio', exact: true }).click();
     await expect(page).toHaveURL(/\/leads\/agenda-booked$/);
     await expect(page.getByRole('heading', { name: 'Appuntamento', exact: true })).toBeVisible();
@@ -106,7 +132,8 @@ test('Admin and the configured Setter select all referents, preserve the selecti
       await expect(page.locator('[data-calendar-entry="google"]')).toHaveCount(5);
       await expect(page.locator('[data-calendar-entry="google-event"]')).toHaveCount(0);
       const restrictedFlight = await context.request.get('/calendars?date=' + agendaDate + '&user=' + agendaIds.pilot, { headers: { RSC: '1' } });
-      for (const secret of ['Incontro Google dimostrativo', 'Sala dimostrativa', 'Agenda sintetica verificata', 'Giornata dimostrativa', 'c3ludGhldGlj']) {
+      for (const secret of ['Incontro Google dimostrativo', 'Sala dimostrativa', 'Agenda sintetica verificata', 'Giornata dimostrativa', 'c3ludGhldGlj',
+        'ospite@example.test', 'abc-defg-hij', 'synthetic-booking']) {
         expect(await page.content()).not.toContain(secret); expect(await restrictedFlight.text()).not.toContain(secret);
       }
       if (id === agendaIds.admin) await expect(page.getByRole('link', { name: 'Ada Esempio', exact: true })).toBeVisible();

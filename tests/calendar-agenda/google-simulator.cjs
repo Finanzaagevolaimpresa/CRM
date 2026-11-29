@@ -17,7 +17,12 @@ const sampleEvents = [
   { id: 'agenda-linked-crm', status: 'confirmed', summary: 'Appuntamento CRM collegato',
     start: { dateTime: '2030-06-03T07:00:00Z' }, end: { dateTime: '2030-06-03T07:45:00Z' } },
   { id: 'google-named', status: 'confirmed', summary: 'Incontro Google dimostrativo',
-    description: '<p>Agenda sintetica <b>verificata</b>.</p><img src="https://third.invalid/pixel">Testo sicuro',
+    description: '<p>Agenda sintetica <b>verificata</b>.</p><img src="https://third.invalid/pixel">Testo sicuro\nEmail: ospite@example.test\nSposta: https://msgsndr.com/widget/booking/synthetic-calendar?event_id=synthetic-booking\nAnnulla: https://msgsndr.com/widget/cancel-booking?event_id=synthetic-booking',
+    hangoutLink: 'https://meet.google.com/abc-defg-hij',
+    organizer: { displayName: 'Referente dimostrativo', email: 'pilota@example.test' },
+    attendees: [{ displayName: 'Ospite di prova', email: 'ospite@example.test', responseStatus: 'accepted' },
+      { displayName: 'Referente dimostrativo', email: 'pilota@example.test', self: true, responseStatus: 'accepted' }],
+    reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 30 }] },
     location: 'Sala dimostrativa', htmlLink: 'https://www.google.com/calendar/event?eid=c3ludGhldGlj&provider_secret=DROP',
     start: { dateTime: '2030-06-03T09:30:00Z' }, end: { dateTime: '2030-06-03T10:30:00Z' } },
   { id: 'google-all-day', status: 'confirmed', summary: 'Giornata dimostrativa',
@@ -26,6 +31,8 @@ const sampleEvents = [
     start: { dateTime: '2030-06-07T08:00:00Z' }, end: { dateTime: '2030-06-07T08:30:00Z' } },
   { id: 'google-transparent', status: 'tentative', summary: 'Promemoria Google', transparency: 'transparent',
     start: { dateTime: '2030-06-07T12:00:00Z' }, end: { dateTime: '2030-06-07T12:15:00Z' } },
+  { id: 'google-overlap', status: 'confirmed', summary: 'Incontro contemporaneo',
+    start: { dateTime: '2030-06-03T10:00:00Z' }, end: { dateTime: '2030-06-03T11:00:00Z' } },
 ];
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
@@ -34,7 +41,7 @@ globalThis.fetch = async (input, init) => {
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer agenda-synthetic-access');
     for (const [key, value] of Object.entries({ singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false',
       showHiddenInvitations: 'false', timeZone: 'Europe/Rome', maxResults: '250',
-      fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end)' }))
+      fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' }))
       assert.equal(url.searchParams.get(key), value);
     if (['2030-06-16T22:00:00.000Z', '2030-06-23T22:00:00.000Z'].includes(url.searchParams.get('timeMin'))) {
       record('SYNTHETIC_EVENTS_UNAVAILABLE'); return Response.json({ error: 'PROVIDER_SECRET_NOT_FOR_UI' }, { status: 503 });
@@ -55,7 +62,7 @@ globalThis.fetch = async (input, init) => {
       record('SYNTHETIC_FREEBUSY_UNAVAILABLE'); return Response.json({}, { status: 503 });
     }
     const intervals = [{ start: '2030-06-03T07:00:00Z', end: '2030-06-03T07:45:00Z' },
-      { start: '2030-06-03T09:30:00Z', end: '2030-06-03T10:30:00Z' },
+      { start: '2030-06-03T09:30:00Z', end: '2030-06-03T11:00:00Z' },
       { start: '2030-06-04T07:00:00Z', end: '2030-06-04T07:15:00Z' },
       { start: '2030-06-04T22:00:00Z', end: '2030-06-05T22:00:00Z' },
       { start: '2030-06-07T08:00:00Z', end: '2030-06-07T08:30:00Z' },

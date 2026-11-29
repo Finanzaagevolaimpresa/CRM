@@ -1,7 +1,10 @@
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import { calendarDaySlices, type CalendarAgendaEntry, type CalendarWeek } from '@/lib/calendar-week';
+import { timelineMinutes, timelineLanes, romeClockChangeDay } from '@/lib/calendar-timeline';
 import { googleCalendarEventDetails, uncoveredGoogleBusy, type GoogleCalendarAgendaEvent } from '@/lib/google-calendar-events';
 import { GoogleCalendarEventCard } from './google-calendar-event-card';
+import { CalendarAgendaView } from './calendar-agenda-view';
 import styles from './calendar-week-grid.module.css';
 
 const dayFormat = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', weekday: 'long' });
@@ -19,41 +22,39 @@ export function CalendarWeekGrid({ week, entries, googleBusy, googleEvents = nul
       && entry.endsAt?.getTime() === event.endsAt.getTime() ? [[index, event] as const] : [];
   }));
   const linkedIds = new Set([...linked.values()].map(event => event.id));
-  const google = (googleEvents ?? []).filter(event => !linkedIds.has(event.id))
-    .flatMap((entry, index) => calendarDaySlices(week, entry.startsAt, entry.endsAt).map(slice => ({ ...slice, entry, index })));
-  const crm = entries.flatMap((entry, index) => calendarDaySlices(week, entry.startsAt, entry.endsAt)
-    .map(slice => ({ ...slice, entry, index }))).sort((a, b) => a.entry.startsAt.getTime() - b.entry.startsAt.getTime());
-  const busy = uncoveredGoogleBusy(googleBusy ?? [], googleEvents ?? []).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
-    .flatMap((entry, index) => calendarDaySlices(week, entry.startsAt, entry.endsAt).map(slice => ({ ...slice, index })));
-  return <div className={styles.grid} aria-label="Agenda settimanale Europe/Rome">
-    {week.dates.map(date => {
-      const instant = new Date(date + 'T12:00:00Z'), dayEntries = crm.filter(item => item.date === date), dayBusy = busy.filter(item => item.date === date);
-      const dayGoogle = google.filter(item => item.date === date);
-      return <section key={date} className={styles.day} aria-label={dayFormat.format(instant) + ' ' + dateFormat.format(instant)} data-today={date === today || undefined}>
-        <header className={styles.header}><h3><span className={styles.weekday}>{dayFormat.format(instant)}</span><time dateTime={date}>{dateFormat.format(instant)}</time></h3>
-          {date === today && <span className={styles.today}>Oggi</span>}
-        </header>
-        <div className={styles.appointments}>
-          {dayEntries.length ? dayEntries.map(({ entry, time, continuation, index }) => <article key={index}
-            className={styles.appointment} data-state={entry.status} data-calendar-entry="crm">
-            <p className={styles.time}>{time}</p>
-            <p className={styles.kind}>{entry.kind}{continuation ? ' · continua' : ''}</p>
-            {entry.href ? <Link prefetch={false} href={entry.href} className={styles.contact}>{entry.contact}</Link>
-              : <><p className={styles.private}>Impegno riservato</p><p className={styles.detail}>Dettagli riservati al referente della scheda.</p></>}
-            {entry.company && <p className={styles.company}>{entry.company}</p>}
-            {entry.syncLabel && <p className={styles.detail}>{entry.syncLabel}</p>}
-            {linked.has(index) && <GoogleCalendarEventCard linked event={googleCalendarEventDetails(linked.get(index)!)} time={time} continuation={continuation} />}
-          </article>) : !dayGoogle.length && <p className={styles.empty}>Nessun impegno CRM</p>}
-          {dayGoogle.map(({ entry, time, continuation, index }) =>
-            <GoogleCalendarEventCard key={'google-' + index} event={googleCalendarEventDetails(entry)} time={time} continuation={continuation} />)}
-        </div>
-        {googleBusy !== null && (googleEvents === null || dayBusy.length > 0) && <div className={styles.availability} aria-label="Disponibilità Google">
-          <p className={styles.layerLabel}>Google · disponibilità</p>
-          {dayBusy.length ? dayBusy.map(({ time, continuation, index }) => <div key={index} className={styles.busy} data-calendar-entry="google">
-            <p className={styles.time}>{time}</p><p>Occupato{continuation ? ' · continua' : ''}</p>
-          </div>) : <p className={styles.empty}>Nessuna occupazione Google</p>}
-        </div>}
-      </section>;
-    })}
-  </div>;
+  const google = (googleEvents ?? []).filter(event => !linkedIds.has(event.id));
+  const busy = uncoveredGoogleBusy(googleBusy ?? [], googleEvents ?? []);
+  const days = week.dates.map(date => {
+    const instant = new Date(date + 'T12:00:00Z'), allDay: ReactNode[] = [];
+    const timed: { content: ReactNode; start: number; end: number; instant: number }[] = [];
+    const add = (startsAt: Date, endsAt: Date | null, key: string, render: (time: string, continuation: boolean) => ReactNode) => {
+      const slice = calendarDaySlices(week, startsAt, endsAt).find(item => item.date === date);
+      if (!slice) return;
+      const content = render(slice.time, slice.continuation);
+      if (slice.time === 'Tutto il giorno') allDay.push(<div key={key}>{content}</div>);
+      else timed.push({ content, ...timelineMinutes(date, startsAt, endsAt), instant: startsAt.getTime() });
+    };
+    entries.forEach((entry, index) => add(entry.startsAt, entry.endsAt, 'crm-' + index, (time, continuation) =>
+      <article className={styles.appointment} data-state={entry.status} data-calendar-entry="crm">
+        <p className={styles.time}>{time}</p>
+        {entry.href ? <Link prefetch={false} href={entry.href} className={styles.contact}>{entry.contact}</Link>
+          : <p className={styles.private}>Impegno riservato</p>}
+        <p className={styles.kind}>{entry.kind}{continuation ? ' · continua' : ''}</p>
+        {entry.company && <p className={styles.company}>{entry.company}</p>}
+        {entry.syncLabel && <p className={styles.detail}>{entry.syncLabel}</p>}
+        {linked.has(index) && <GoogleCalendarEventCard linked event={googleCalendarEventDetails(linked.get(index)!)} time={time} continuation={continuation} />}
+      </article>));
+    google.forEach((entry, index) => add(entry.startsAt, entry.endsAt, 'google-' + index, (time, continuation) =>
+      <GoogleCalendarEventCard event={googleCalendarEventDetails(entry)} time={time} continuation={continuation} />));
+    busy.forEach((entry, index) => add(entry.startsAt, entry.endsAt, 'busy-' + index, (time, continuation) =>
+      <div className={styles.busy} data-calendar-entry="google"><p className={styles.time}>{time}</p>
+        <p>Occupato{continuation ? ' · continua' : ''}</p><p className={styles.kind}>Google · disponibilità</p></div>));
+    timed.sort((a, b) => a.instant - b.instant);
+    const lanes = timelineLanes(timed);
+    return { date, label: dateFormat.format(instant), weekday: dayFormat.format(instant), today: date === today,
+      clockChange: romeClockChangeDay(date), allDay, items: timed.map((row, index) => ({
+        content: row.content, start: row.start, end: row.end, ...lanes[index],
+      })) };
+  });
+  return <CalendarAgendaView key={week.startDate + ':' + today} days={days} />;
 }

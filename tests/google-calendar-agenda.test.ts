@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GoogleCalendarAdapter } from '../src/lib/google-calendar-adapter';
-import { googleCalendarEventDetails, googleCalendarEventUrl, uncoveredGoogleBusy } from '../src/lib/google-calendar-events';
+import { googleCalendarEventDetails, googleCalendarEventUrl, uncoveredGoogleBusy, calendarDetailLink } from '../src/lib/google-calendar-events';
 import { calendarDaySlices, calendarWeek } from '../src/lib/calendar-week';
 import { canReadOwnGoogleAgenda } from '../src/lib/personal-calendar-policy';
 
@@ -23,7 +23,8 @@ function fake(pages: unknown[], status = 200) {
     assert.equal(url.searchParams.get('singleEvents'), 'true'); assert.equal(url.searchParams.get('orderBy'), 'startTime');
     assert.equal(url.searchParams.get('showDeleted'), 'false'); assert.equal(url.searchParams.get('timeZone'), 'Europe/Rome');
     assert.equal(url.searchParams.get('showHiddenInvitations'), 'false');
-    assert(!url.searchParams.get('fields')?.includes('attendees'));
+    assert(url.searchParams.get('fields')?.includes('attendees(displayName,email,self,responseStatus)'));
+    assert(!url.searchParams.get('fields')?.includes('extendedProperties'));
     return Response.json(pages[Math.min(calls.length - 1, pages.length - 1)], { status });
   };
   return { adapter: new GoogleCalendarAdapter(auth, transport), calls };
@@ -31,7 +32,8 @@ function fake(pages: unknown[], status = 200) {
 test('the owner agenda reads all pages, expands recurrences, removes cancellations and duplicate IDs, and projects only display fields', async () => {
   const first = event({ summary: '<b>Incontro &amp; prova</b>', description: '<p>Testo</p><img src="https://third.invalid/pixel">Solo testo',
     htmlLink: 'https://www.google.com/calendar/event?eid=c3ludGhldGlj&access_token=DROP#fragment',
-    location: 'Sala test', attendees: [{ email: 'NEVER_EXPOSE' }], organizer: 'NEVER_EXPOSE' });
+    location: 'Sala test', attendees: [{ email: 'NEVER_EXPOSE' }], organizer: { email: 'NEVER_EXPOSE' },
+    extendedProperties: { private: { secret: 'NEVER_EXPOSE' } } });
   const { adapter, calls } = fake([
     { accessRole: 'owner', items: [first, { id: 'cancelled', status: 'cancelled' }], nextPageToken: 'page-two' },
     { accessRole: 'owner', items: [first, event({ id: 'recurrence-two', start: { dateTime: '2030-06-04T09:30:00Z' },
@@ -115,4 +117,29 @@ test('Google event details belong only to the active configured commercial pilot
   assert(!canReadOwnGoogleAgenda({ ...actor, technicalRestricted: true }, auth.userId, auth.userId));
   assert(!canReadOwnGoogleAgenda({ ...actor, permissionOverrides: [{ permission: 'lead.read', allowed: false }] }, auth.userId, auth.userId));
   assert(!canReadOwnGoogleAgenda(actor, auth.userId, undefined));
+});
+
+test('own event details include sanitized people, Meet and reminders without granting booking authority', async () => {
+  const [row] = await fake([{ accessRole: 'owner', items: [event({
+    description: '<script>UNTRUSTED_SCRIPT</script><a href="https://msgsndr.com/widget/booking/synthetic?event_id=example">Sposta</a>',
+    hangoutLink: 'https://meet.google.com/abc-defg-hij?authuser=1',
+    organizer: { displayName: '<b>Organizzatore</b>', email: 'owner@example.test' },
+    attendees: [{ displayName: 'Ospite', email: 'guest@example.test', responseStatus: 'accepted' },
+      { email: 'evil\r\n@example.test', responseStatus: 'declined' }],
+    attendeesOmitted: true, reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 30 }] },
+  })] }]).adapter.listAgenda(week.from, week.until);
+  assert.equal(row.meet, 'https://meet.google.com/abc-defg-hij');
+  assert.equal(row.organizer, 'Organizzatore');
+  assert.deepEqual(row.attendees[0], { name: 'Ospite', email: 'guest@example.test', self: false, response: 'Confermato' });
+  assert.equal(row.attendees[1].email, null); assert.equal(row.attendeesOmitted, true);
+  assert.deepEqual(row.reminders, ['Notifica · 30 minuti prima']);
+  assert(!row.description?.includes('UNTRUSTED_SCRIPT'));
+  assert(row.description?.includes('https://msgsndr.com/widget/booking/synthetic?event_id=example'));
+  for (const raw of ['javascript:alert(1)', 'https://meet.google.com.evil.test/abc-defg-hij',
+    'https://u:p@meet.google.com/abc-defg-hij', 'https://msgsndr.com/widget/cancel-booking?event_id=one&event_id=two',
+    'https://msgsndr.com/widget/cancel-booking?event_id=one&token=private', 'https://msgsndr.com/other?event_id=one',
+    'https://msgsndr.com/widget/booking/synthetic?event_id=one#fragment', 'https://msgsndr.com:8443/widget/cancel-booking?event_id=one'])
+    assert.equal(calendarDetailLink(raw), null, raw);
+  assert.equal(calendarDetailLink('https://msgsndr.com/widget/cancel-booking?event_id=synthetic'),
+    'https://msgsndr.com/widget/cancel-booking?event_id=synthetic');
 });

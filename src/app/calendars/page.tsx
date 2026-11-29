@@ -79,7 +79,7 @@ async function CalendarsPage({ searchParams }: { searchParams: Promise<{ user?: 
     <Card title="Appuntamenti e richiami">
       <p className="mb-2 font-bold text-fai-navy">{selectedUser.name} · {new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'long' }).format(week.from)} – {new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'long' }).format(new Date(week.until.getTime() - 1))}</p>
       <p className="mb-4 text-sm text-slate-600">Europe/Rome · Seleziona il contatto CRM per aprire la scheda.
-        {ownGoogleDetails ? ' Seleziona un evento Google per consultarne i dettagli e aprirlo nel tuo Google Calendar.' : ' Gli impegni riservati e le occupazioni Google non mostrano dettagli.'}</p>
+        {ownGoogleDetails ? ' Seleziona un evento Google per dettagli, partecipanti, Meet e copia. Per le prenotazioni HighLevel usa i collegamenti della descrizione nella fonte originale; le modifiche coordinate dal CRM non sono ancora disponibili.' : ' Gli impegni riservati e le occupazioni Google non mostrano dettagli.'}</p>
       {!entries.length && !googleEvents?.length && <EmptyState title="Nessun appuntamento CRM">Nessun appuntamento o richiamo CRM in questa settimana. Per fissarne uno, apri la scheda Lead autorizzata.</EmptyState>}
       {ownGoogleDetails && calendar?.mode === 'GOOGLE' && googleEvents === null && <p role="status" className="mb-4">Dettagli degli eventi Google non disponibili. Le eventuali occupazioni restano anonime: riprova la lettura del calendario.</p>}
       <CalendarWeekGrid week={week} entries={entries} googleBusy={googleBusy} googleEvents={googleEvents} today={romeDateTimeInput(now).slice(0, 10)} />

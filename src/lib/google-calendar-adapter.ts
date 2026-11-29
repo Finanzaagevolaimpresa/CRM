@@ -49,7 +49,7 @@ export class GoogleCalendarAdapter {
         const query = new URLSearchParams({ timeMin: startsAt.toISOString(), timeMax: endsAt.toISOString(),
           singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false', showHiddenInvitations: 'false',
           timeZone: 'Europe/Rome', maxResults: '250',
-          fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end)' });
+          fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' });
         if (token) query.set('pageToken', token);
         const result = await this.request('/calendars/' + encodeURIComponent(this.auth.calendarId) + '/events?' + query);
         if (!result.ok) throw new CalendarError('UNCERTAIN');
