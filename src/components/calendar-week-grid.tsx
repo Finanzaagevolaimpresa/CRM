@@ -38,7 +38,7 @@ export function CalendarWeekGrid({ week, entries, googleBusy, googleEvents = nul
       <article className={styles.appointment} data-state={entry.status} data-calendar-entry="crm">
         <p className={styles.time}>{time}</p>
         {entry.href ? <Link prefetch={false} href={entry.href} className={styles.contact}>{entry.contact}</Link>
-          : <p className={styles.private}>Impegno riservato</p>}
+          : <><p className={styles.private}>Impegno riservato</p><p className={styles.detail}>Dettagli riservati al referente della scheda.</p></>}
         <p className={styles.kind}>{entry.kind}{continuation ? ' · continua' : ''}</p>
         {entry.company && <p className={styles.company}>{entry.company}</p>}
         {entry.syncLabel && <p className={styles.detail}>{entry.syncLabel}</p>}
