@@ -5,7 +5,7 @@ import styles from './calendar-week-grid.module.css';
 
 export type CalendarTimelineDay = { date: string; label: string; weekday: string; today: boolean; clockChange: boolean;
   allDay: ReactNode[]; items: { content: ReactNode; start: number; end: number; lane: number; lanes: number }[] };
-const pixelsPerMinute = 1.5;
+const pixelsPerMinute = 1;
 
 export function CalendarAgendaView({ days }: { days: CalendarTimelineDay[] }) {
   const [view, setView] = useState<'week' | 'day'>('week');
@@ -13,7 +13,7 @@ export function CalendarAgendaView({ days }: { days: CalendarTimelineDay[] }) {
   const chosen = days.find(day => day.date === selected) ?? days[0];
   const visible = view === 'day' ? [chosen] : days;
   const slots = visible.flatMap(day => day.clockChange ? [] : day.items);
-  const first = Math.max(0, Math.min(7, ...slots.map(row => Math.floor(row.start / 60))));
+  const first = Math.max(0, Math.min(8, ...slots.map(row => Math.floor(row.start / 60))));
   const last = Math.min(24, Math.max(20, ...slots.map(row => Math.ceil(row.end / 60))));
   const allDayPresent = visible.some(day => day.allDay.length > 0);
   const hours = Array.from({ length: last - first + 1 }, (_, index) => index + first);
@@ -43,7 +43,7 @@ export function CalendarAgendaView({ days }: { days: CalendarTimelineDay[] }) {
             {day.today && <span className={styles.today}>Oggi</span>}
           </header>
           {allDayPresent && <div className={styles.allDay} aria-label="Tutto il giorno">{day.allDay}</div>}
-          {day.clockChange ? <div className={styles.clockChange}><p>Cambio d’ora: gli impegni sono in ordine temporale con fuso esplicito.</p>
+          {day.clockChange ? <div className={styles.clockChange}><p>Cambio d’ora: gli impegni sono in ordine temporale. Gli orari ripetuti indicano il fuso.</p>
             {day.items.map((item, index) => <div key={index}>{item.content}</div>)}</div>
             : <div className={styles.timeline} style={{ height: (last - first) * 60 * pixelsPerMinute }}>
               {day.items.length === 0 && <p className={styles.empty}>Nessun impegno</p>}

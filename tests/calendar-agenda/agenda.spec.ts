@@ -61,7 +61,8 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     expect(namedBox).not.toBeNull(); expect(concurrentBox).not.toBeNull();
     expect(namedBox!.x + namedBox!.width).toBeLessThanOrEqual(concurrentBox!.x + 1);
     expect(namedBox!.y).toBeLessThan(concurrentBox!.y);
-    await page.screenshot({ path: info.outputPath('agenda-day-desktop.png'), fullPage: true });
+    await page.getByLabel('Scorrimento agenda', { exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('agenda-day-desktop.png'), fullPage: false });
     await named.getByRole('button').click();
     const dialog = page.getByRole('dialog', { name: 'Incontro Google dimostrativo', exact: true });
     await expect(dialog).toBeVisible(); await expect(dialog).toContainText('Sala dimostrativa');
@@ -116,7 +117,7 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await page.getByRole('button', { name: 'Incontro Google dimostrativo', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Incontro Google dimostrativo', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: info.outputPath('agenda-mobile.png'), fullPage: true });
+    await page.screenshot({ path: info.outputPath('agenda-mobile.png'), fullPage: false });
   } finally { await context.close(); }
 });
 

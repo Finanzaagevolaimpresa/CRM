@@ -41,11 +41,11 @@
 .timelineScroll { overflow: auto; max-height: 75vh; border: 1px solid #d8e3ec; border-radius: 12px; position: relative; }
 .grid { display: grid; grid-template-columns: 58px repeat(var(--day-count), minmax(135px, 1fr)); gap: 0; min-width: 1005px; }
 .grid[data-view="day"] { min-width: 0; grid-template-columns: 58px minmax(0, 1fr); }
-.day { border: 0; border-left: 1px solid #d8e3ec; border-radius: 0; overflow: visible; display: block; }
-.header { height: 76px; min-height: 76px; padding: .7rem .5rem; position: sticky; top: 0; z-index: 3; }
+.day { min-width: 0; border: 0; border-left: 1px solid #d8e3ec; border-radius: 0; overflow: visible; display: block; }
+.header { height: 76px; min-height: 76px; padding: .7rem .5rem; position: sticky; top: 0; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: .3rem; border-bottom: 1px solid #d8e3ec; background: #eef4f8; color: #102e54; }
 .header button { text-align: left; cursor: pointer; }
 .header button:focus-visible, .viewControls button:focus-visible, .viewControls select:focus-visible { outline: 3px solid #087a9a; outline-offset: -3px; }
-.timeline { position: relative; background: repeating-linear-gradient(to bottom, #fff 0px, #fff 44px, #eef2f6 44px, #eef2f6 45px, #fff 45px, #fff 89px, #d8e3ec 89px, #d8e3ec 90px); }
+.timeline { position: relative; background: repeating-linear-gradient(to bottom, #fff 0px, #fff 29px, #eef2f6 29px, #eef2f6 30px, #fff 30px, #fff 59px, #d8e3ec 59px, #d8e3ec 60px); }
 .timeline > .empty { padding: 1rem .5rem; }
 .axis { background: #f8fafc; color: #48627c; font-size: .68rem; }
 .axis .header { font-size: .65rem; justify-content: center; }
