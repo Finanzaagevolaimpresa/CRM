@@ -62,7 +62,9 @@ test('Setter books and moves, technical calendar hides lead details, and opening
     expect((await technical.request.get('/leads/' + lead.id)).status()).toBe(404);
     await admin.goto('/calendars?date=' + date + '&user=' + actors[1].user.id);
     await expect(admin.getByLabel('Utente', { exact: true })).toHaveValue(actors[1].user.id);
-    await expect(admin.locator('a[href="/leads/' + lead.id + '"]')).toBeVisible();
+    const admittedLead = admin.getByRole('link', { name: 'Persona Sintetica', exact: true });
+    await expect(admittedLead).toHaveAttribute('href', '/leads/' + lead.id);
+    await expect(admittedLead).toBeVisible();
     await setter.goto('/leads/' + lead.id);
     let pipeline = setter.locator('section').filter({ has: setter.getByRole('heading', { name: 'Aggiorna pipeline commerciale', exact: true }) });
     const beforePipeline = await db.leadAppointment.findUniqueOrThrow({ where: { leadId: lead.id } });
