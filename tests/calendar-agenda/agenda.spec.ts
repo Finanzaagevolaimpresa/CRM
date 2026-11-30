@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type BrowserContext } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { syntheticSession } from '../selective-sharing/fixtures';
 import { assertAiOrchestratorEphemeralDatabaseIdentity } from '../db/ai-orchestrator-db-test-guard';
 import { agendaDate, agendaIds, agendaPrivateMarker } from './fixtures';
@@ -15,17 +16,17 @@ async function contextFor(browser: Browser, id: string) {
   return context;
 }
 async function schedulingState() {
-  return JSON.stringify(await Promise.all([
+  return createHash('sha256').update(JSON.stringify(await Promise.all([
     // The added write scenario has one explicitly named synthetic target. All
     // pre-existing read-only fixtures retain the original before/after proof.
     db.leadAppointment.findMany({ where: { leadId: { not: 'agenda-local-edit' } }, orderBy: { id: 'asc' } }), db.personalCalendar.findMany({ orderBy: { id: 'asc' } }),
     db.googleCalendarCredential.findMany({ orderBy: { userId: 'asc' } }), db.googleCalendarOAuthState.findMany({ orderBy: { stateHash: 'asc' } }),
     db.lead.findMany({ where: { id: { startsWith: 'agenda-', not: 'agenda-local-edit' } }, orderBy: { id: 'asc' } }),
-  ]));
+  ]))).digest('hex');
 }
 let before: string;
 test.beforeAll(async () => { await assertAiOrchestratorEphemeralDatabaseIdentity(db); before = await schedulingState(); });
-test.afterAll(async () => { try { expect(await schedulingState()).toBe(before); } finally { await db.$disconnect(); } });
+test.afterAll(async () => { try { if (before !== undefined) expect(await schedulingState()).toBe(before); } finally { await db.$disconnect(); } });
 
 test('commercial week opens CRM records and own Google details, deduplicates the linked event, and navigates empty and unavailable weeks', async ({ browser }, info) => {
   const context = await contextFor(browser, agendaIds.pilot), page = await context.newPage();

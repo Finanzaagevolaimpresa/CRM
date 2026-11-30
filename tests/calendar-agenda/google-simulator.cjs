@@ -38,6 +38,32 @@ const sampleEvents = [
 ];
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+  const authorization = new Headers(init?.headers).get('authorization');
+  const owner = ['extension-owner-a', 'extension-owner-b'].find(id => authorization === 'Bearer access-' + id);
+  if (url.origin === 'https://www.googleapis.com' && owner) {
+    const calendarId = 'primary-' + owner, events = url.pathname === '/calendar/v3/calendars/' + calendarId + '/events';
+    assert(events || url.pathname === '/calendar/v3/freeBusy');
+    assert.equal(init.method ?? 'GET', events ? 'GET' : 'POST');
+    const body = events ? null : JSON.parse(init.body);
+    if (body) assert.deepEqual(body.items, [{ id: calendarId }]);
+    const timeMin = events ? url.searchParams.get('timeMin') : body.timeMin;
+    if (timeMin === '2030-06-16T22:00:00.000Z') {
+      record('EXTENSION_REVOKED'); return Response.json({ error: 'SYNTHETIC_REVOCATION_PRIVATE' }, { status: 401 });
+    }
+    if (events) {
+      record('EXTENSION_EVENTS_READ_ONLY');
+      return Response.json({ accessRole: 'owner', items: timeMin === '2030-06-02T22:00:00.000Z' ? [{
+        id: 'private-event-' + owner, status: 'confirmed', summary: 'Incontro riservato titolare ' + (owner.endsWith('-a') ? 'A' : 'B'),
+        description: 'Contenuto esclusivo ' + owner, location: 'Sala ' + owner,
+        hangoutLink: owner.endsWith('-a') ? 'https://meet.google.com/aaa-bbbb-ccc' : 'https://meet.google.com/ddd-eeee-fff',
+        htmlLink: 'https://www.google.com/calendar/event?eid=' + (owner.endsWith('-a') ? 'b3duZXJh' : 'b3duZXJi'),
+        start: { dateTime: '2030-06-03T13:00:00Z' }, end: { dateTime: '2030-06-03T14:00:00Z' }
+      }] : [] });
+    }
+    record('EXTENSION_FREEBUSY');
+    return Response.json({ calendars: { [calendarId]: { busy: [{ start: '2030-06-03T13:00:00Z', end: '2030-06-03T14:00:00Z' }]
+      .filter(row => row.start < body.timeMax && row.end > body.timeMin) } } });
+  }
   if (url.origin === 'https://www.googleapis.com' && url.pathname === '/calendar/v3/calendars/agenda-synthetic-primary/events') {
     assert.equal(init.method ?? 'GET', 'GET'); assert.equal(init.body, undefined);
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer agenda-synthetic-access');

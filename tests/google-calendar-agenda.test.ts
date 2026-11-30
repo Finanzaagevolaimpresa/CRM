@@ -90,7 +90,7 @@ test('an incomplete or uncertain list fails as a whole without exposing provider
     await assert.rejects(adapter.listAgenda(week.from, week.until), { message: 'UNCERTAIN' });
     assert(calls.length <= 2);
   }
-  for (const status of [401, 403, 429, 503]) await assert.rejects(fake([{ error: 'PROVIDER_SECRET_ERROR' }], status).adapter.listAgenda(week.from, week.until), { message: 'UNCERTAIN' });
+  for (const status of [401, 403, 429, 503]) await assert.rejects(fake([{ error: 'PROVIDER_SECRET_ERROR' }], status).adapter.listAgenda(week.from, week.until), { message: status === 401 || status === 403 ? 'UNCONNECTED' : 'UNCERTAIN' });
   const many = fake(Array.from({ length: 11 }, (_, i) => ({ accessRole: 'owner', items: [event()], nextPageToken: 'page-' + i })));
   await assert.rejects(many.adapter.listAgenda(week.from, week.until), { message: 'UNCERTAIN' }); assert.equal(many.calls.length, 10);
   const malformed = new GoogleCalendarAdapter(auth, async () => new Response('not json PROVIDER_SECRET_ERROR'));

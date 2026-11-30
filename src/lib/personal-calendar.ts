@@ -3,10 +3,11 @@ import type { AuthSession } from './auth';
 import { hasPermission } from './permission-evaluator';
 import { leadVisibilityWhere } from './core-query-policy';
 import { isTechnicalAccount } from './technical-confidentiality';
+import { canUsePersonalCalendar } from './personal-calendar-policy';
 import { currentRecordUpdateUser, recordUpdatePermission } from './record-update-context';
 import { updateActor } from './record-updates';
 import { nextConcurrencyTimestamp, withSerializableTransaction } from './serializable';
-import { appointmentCommandSchema, appointmentInterval, availabilitySchema, CalendarError, intervalsOverlap, withinAvailability, assertVideoNextActionUnchanged, isLocalCalendarAppointment } from './personal-calendar-contract';
+import { appointmentCommandSchema, appointmentInterval, availabilitySchema, CalendarError, intervalsOverlap, withinAvailability, assertVideoNextActionUnchanged, isLocalCalendarAppointment, hasGoogleCalendar } from './personal-calendar-contract';
 import type { GoogleCalendarAdapter } from './google-calendar-adapter';
 import { stopPendingWorkflowExecutions, stopStaleWorkflowEnrollments } from './workflow-executions';
 import { captureWorkflowOperationalEventAfterCommit } from './workflow-operational-capture';
@@ -15,7 +16,7 @@ export async function saveCalendarAvailability(db: PrismaClient, claimed: AuthSe
   const availability = availabilitySchema.parse(raw);
   return withSerializableTransaction(db, async tx => {
     const auth = await updateActor(tx, claimed);
-    if (!recordUpdatePermission(auth.actor, 'lead.read')) throw new CalendarError('DENIED');
+    if (!canUsePersonalCalendar(auth.actor)) throw new CalendarError('DENIED');
     const row = await tx.personalCalendar.upsert({ where: { userId: auth.actor.id },
       create: { userId: auth.actor.id, availability, mode: 'LOCAL' }, update: { availability } });
     await tx.auditLog.create({ data: { actorId: auth.actor.id, event: 'personal_calendar_availability_saved', entityType: 'PersonalCalendar', entityId: row.id,
@@ -31,7 +32,7 @@ export async function listBookableCalendars(db: PrismaClient, claimed: AuthSessi
     include: { user: { select: { name: true } } }, orderBy: { user: { name: 'asc' } } });
   const admitted = await Promise.all(calendars.map(async row => {
     const user = await currentRecordUpdateUser(db, row.userId);
-    return user && recordUpdatePermission(user, 'lead.read') ? row : null;
+    return user && canUsePersonalCalendar(user) ? row : null;
   }));
   return admitted.flatMap(row => row ? [{ id: row.id, userId: row.userId, name: row.user.name, availability: row.availability, mode: row.mode }] : []);
 }
@@ -47,10 +48,10 @@ export async function saveLeadAppointment(db: PrismaClient, claimed: AuthSession
 
 /** Agenda editing is restricted to an existing, wholly local CRM appointment.
  * It never constructs a provider adapter, schedules sync or creates an event. */
-export async function updateLocalCalendarAppointment(db: PrismaClient, claimed: AuthSession, raw: unknown) {
+export async function updateLocalCalendarAppointment(db: PrismaClient, claimed: AuthSession, raw: unknown, availabilityProvider?: GoogleCalendarAdapter) {
   const saved = await withSerializableTransaction(db, async tx => {
     const auth = await updateActor(tx, claimed);
-    return saveLeadAppointmentInTransaction(tx, auth, raw, undefined, { existingLocalOnly: true });
+    return saveLeadAppointmentInTransaction(tx, auth, raw, availabilityProvider, { existingLocalOnly: true });
   }, { timeout: 30_000 });
   await captureSavedAppointment(db, saved);
   return saved;
@@ -88,11 +89,12 @@ export async function saveLeadAppointmentInTransaction(tx: Prisma.TransactionCli
     const calendar = await tx.personalCalendar.findUnique({ where: { id: input.calendarId } });
     if (!lead || !calendar) throw new CalendarError('DENIED');
     const owner = await currentRecordUpdateUser(tx, calendar.userId);
-    if (!owner || !recordUpdatePermission(owner, 'lead.read')) throw new CalendarError('DENIED');
+    if (!owner || !canUsePersonalCalendar(owner)) throw new CalendarError('DENIED');
     const current = await tx.leadAppointment.findUnique({ where: { leadId: lead.id } });
     if (scope?.existingLocalOnly && (!current || !isLocalCalendarAppointment(calendar, current)
       || (input.operation === 'BOOK' && current.status !== 'BOOKED')
-      || await tx.googleCalendarCredential.count({ where: { userId: calendar.userId } }))) throw new CalendarError('DENIED');
+      || calendar.mode !== 'GOOGLE_READ_ONLY' && await tx.googleCalendarCredential.count({ where: { userId: calendar.userId } }))) throw new CalendarError('DENIED');
+    if (calendar.mode === 'GOOGLE_READ_ONLY' && provider?.canSynchronize()) throw new CalendarError('DENIED');
     if (current && (current.id !== input.id || current.calendarId !== calendar.id)) throw new CalendarError('STALE');
     const interval = input.operation === 'BOOK' ? appointmentInterval(input.startLocal, input.durationMinutes) : null;
     if (current && ((input.operation === 'CANCEL' && current.status === 'CANCELLED')
@@ -115,14 +117,14 @@ export async function saveLeadAppointmentInTransaction(tx: Prisma.TransactionCli
         setterNextKind: 'VIDEO', nextActionDate: { gte: new Date(interval.startsAt.getTime() - 30 * 60_000), lt: interval.endsAt } },
         select: { id: true, nextActionDate: true } });
       if (legacy.some(row => row.nextActionDate && intervalsOverlap(interval, { startsAt: row.nextActionDate, endsAt: new Date(row.nextActionDate.getTime() + 30 * 60_000) }))) throw new CalendarError('BUSY');
-      if (calendar.mode === 'GOOGLE') {
+      if (hasGoogleCalendar(calendar)) {
         if (!calendar.googleCalendarId || !provider?.owns(calendar.userId, calendar.googleCalendarId)) throw new CalendarError('UNCONNECTED');
         await provider.assertAvailable(interval.startsAt, interval.endsAt,
-          current?.status === 'BOOKED' ? current.id + ':' + current.generation : undefined);
+          calendar.mode === 'GOOGLE' && current?.status === 'BOOKED' ? current.id + ':' + current.generation : undefined);
       } else if (calendar.mode !== 'LOCAL') throw new CalendarError('UNCONNECTED');
     }
     const data = { ...(interval ?? {}), status: input.operation === 'CANCEL' ? 'CANCELLED' : 'BOOKED',
-      syncState: calendar.mode === 'LOCAL' ? 'LOCAL' : 'PENDING', syncError: null, updatedById: auth.actor.id };
+      syncState: ['LOCAL', 'GOOGLE_READ_ONLY'].includes(calendar.mode) ? 'LOCAL' : 'PENDING', syncError: null, updatedById: auth.actor.id };
     const row = current ? await tx.leadAppointment.update({ where: { id: current.id }, data: { ...data, version: { increment: 1 },
       ...(newGeneration ? { generation: { increment: 1 }, externalEventId: null, externalEtag: null } : {}) } })
       : await tx.leadAppointment.create({ data: { id: input.id, leadId: lead.id, calendarId: calendar.id, startsAt: interval!.startsAt,
@@ -142,6 +144,7 @@ export async function saveLeadAppointmentInTransaction(tx: Prisma.TransactionCli
 }
 
 export async function synchronizeLeadAppointment(db: PrismaClient, claimed: AuthSession, id: string, provider: GoogleCalendarAdapter) {
+  if (!provider.canSynchronize()) throw new CalendarError('DENIED');
   return withSerializableTransaction(db, async tx => {
     const auth = await updateActor(tx, claimed);
     const appointment = await tx.leadAppointment.findUnique({ where: { id }, include: { calendar: true } });

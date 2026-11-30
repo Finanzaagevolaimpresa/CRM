@@ -37,7 +37,7 @@ const sections: NavSection[] = [
     items: [
       { label: "Dashboard", href: "/dashboard" },
       { label: "Oggi", href: "/leads/work", requiredPermission: "lead.read" },
-      { label: "Calendari", href: "/calendars", requiredAnyPermissions: ["lead.read", "technical.read"] },
+      { label: "Calendari", href: "/calendars" },
       { label: "Controllo Admin", href: "/admin/records", adminOnly: true },
       { label: "Il mio account", href: "/settings/account" },
       { label: "Notifiche", href: "/notifications" },
