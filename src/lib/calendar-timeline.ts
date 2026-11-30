@@ -18,7 +18,9 @@ export function timelineMinutes(date: string, startsAt: Date, endsAt: Date | nul
   const start = minute(startsAt), end = endsAt ? minute(endsAt) : start;
   // A point/short event still needs a keyboard-accessible label. Its printed
   // time remains authoritative; this minimum is display size, not a duration.
-  return { start, end: Math.min(1440, Math.max(start + 36, end)) };
+  // Allow the display rectangle to extend below the last tick at midnight;
+  // clamping it there would reduce a 23:59 event to an unreadable sliver.
+  return { start, end: Math.max(start + 48, end) };
 }
 export type TimelineSlot = { start: number; end: number };
 /** Pack intersecting visible rectangles into separate lanes, including chains

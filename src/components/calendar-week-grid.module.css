@@ -45,7 +45,7 @@
 .header { height: 76px; min-height: 76px; padding: .7rem .5rem; position: sticky; top: 0; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: .3rem; border-bottom: 1px solid #d8e3ec; background: #eef4f8; color: #102e54; }
 .header button { text-align: left; cursor: pointer; }
 .header button:focus-visible, .viewControls button:focus-visible, .viewControls select:focus-visible { outline: 3px solid #087a9a; outline-offset: -3px; }
-.timeline { position: relative; background: repeating-linear-gradient(to bottom, #fff 0px, #fff 29px, #eef2f6 29px, #eef2f6 30px, #fff 30px, #fff 59px, #d8e3ec 59px, #d8e3ec 60px); }
+.timeline { position: relative; background: repeating-linear-gradient(to bottom, #fff 0px, #fff calc(var(--half-hour-height) - 1px), #eef2f6 calc(var(--half-hour-height) - 1px), #eef2f6 var(--half-hour-height), #fff var(--half-hour-height), #fff calc(var(--hour-height) - 1px), #d8e3ec calc(var(--hour-height) - 1px), #d8e3ec var(--hour-height)); }
 .timeline > .empty { padding: 1rem .5rem; }
 .axis { background: #f8fafc; color: #48627c; font-size: .68rem; }
 .axis .header { font-size: .65rem; justify-content: center; }

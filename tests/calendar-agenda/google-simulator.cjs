@@ -33,6 +33,8 @@ const sampleEvents = [
     start: { dateTime: '2030-06-07T12:00:00Z' }, end: { dateTime: '2030-06-07T12:15:00Z' } },
   { id: 'google-overlap', status: 'confirmed', summary: 'Incontro contemporaneo',
     start: { dateTime: '2030-06-03T10:00:00Z' }, end: { dateTime: '2030-06-03T11:00:00Z' } },
+  { id: 'google-midnight', status: 'confirmed', summary: 'Chiusura giornata', transparency: 'transparent',
+    start: { dateTime: '2030-06-07T21:59:00Z' }, end: { dateTime: '2030-06-07T22:00:00Z' } },
 ];
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
