@@ -11,7 +11,7 @@ const eventSchema = z.object({ id: z.string(), etag: z.string(), status: z.strin
   extendedProperties: z.object({ private: z.object({ faiAppointment: z.string() }).passthrough() }).optional(),
 }).passthrough();
 export function googleAppointmentId(id: string) { return 'fai' + createHash('sha256').update(id).digest('hex'); }
-export type GoogleCalendarAuthorization = { userId: string; calendarId: string; accessToken: string };
+export type GoogleCalendarAuthorization = { userId: string; calendarId: string; accessToken: string; readOnly?: boolean; assertAuthorized?: () => Promise<void> };
 export type GoogleEventInput = { id: string; startsAt: Date; endsAt: Date; cancelled: boolean };
 
 /** The caller supplies an already authorized, per-person credential. No global
@@ -21,11 +21,18 @@ export class GoogleCalendarAdapter {
     if (!auth.userId || !auth.calendarId || !auth.accessToken || /[\r\n]/.test(auth.accessToken)) throw new CalendarError('UNCONNECTED');
   }
   owns(userId: string, calendarId: string) { return this.auth.userId === userId && this.auth.calendarId === calendarId; }
+  canSynchronize() { return this.auth.readOnly !== true; }
   private async request(path: string, init: RequestInit = {}) {
-    try { return await this.transport(base + path, { ...init, cache: 'no-store', redirect: 'error',
+    if (this.auth.readOnly && (init.method ?? 'GET') !== 'GET' && !(path === '/freeBusy' && init.method === 'POST'))
+      throw new CalendarError('DENIED');
+    await this.auth.assertAuthorized?.();
+    let response: Response;
+    try { response = await this.transport(base + path, { ...init, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(10_000), headers: { Authorization: 'Bearer ' + this.auth.accessToken,
         'Content-Type': 'application/json', ...init.headers } }); }
     catch { throw new CalendarError('UNCERTAIN'); }
+    await this.auth.assertAuthorized?.();
+    return response;
   }
   async freeBusy(startsAt: Date, endsAt: Date) {
     const result = await this.request('/freeBusy', { method: 'POST', body: JSON.stringify({
@@ -33,6 +40,7 @@ export class GoogleCalendarAdapter {
     }) });
     if (!result.ok) throw new CalendarError(result.status === 401 || result.status === 403 ? 'UNCONNECTED' : 'UNCERTAIN');
     const body = z.object({ calendars: z.record(z.string(), z.object({ errors: z.array(z.unknown()).optional(), busy: z.array(busySchema).optional() })) }).parse(await result.json());
+    await this.auth.assertAuthorized?.();
     const calendar = body.calendars[this.auth.calendarId];
     if (!calendar || calendar.errors?.length || !calendar.busy) throw new CalendarError('UNCERTAIN');
     return calendar.busy.map(row => ({ startsAt: new Date(row.start), endsAt: new Date(row.end) }));
@@ -52,8 +60,9 @@ export class GoogleCalendarAdapter {
           fields: 'accessRole,nextPageToken,items(id,status,summary,description,location,htmlLink,transparency,start,end,hangoutLink,organizer(displayName,email),attendees(displayName,email,self,responseStatus),attendeesOmitted,reminders)' });
         if (token) query.set('pageToken', token);
         const result = await this.request('/calendars/' + encodeURIComponent(this.auth.calendarId) + '/events?' + query);
-        if (!result.ok) throw new CalendarError('UNCERTAIN');
+        if (!result.ok) throw new CalendarError(result.status === 401 || result.status === 403 ? 'UNCONNECTED' : 'UNCERTAIN');
         const page = googleAgendaPageSchema.parse(await result.json());
+        await this.auth.assertAuthorized?.();
         for (const raw of page.items) {
           const event = projectGoogleCalendarEvent(raw);
           const version = JSON.stringify(event);
@@ -68,8 +77,9 @@ export class GoogleCalendarAdapter {
         tokens.add(token);
       }
       throw new CalendarError('UNCERTAIN');
-    } catch {
+    } catch (error) {
       // Neither raw provider payloads nor page tokens enter errors or logs.
+      if (error instanceof CalendarError && error.code === 'UNCONNECTED') throw error;
       throw new CalendarError('UNCERTAIN');
     }
   }
@@ -116,6 +126,7 @@ export class GoogleCalendarAdapter {
     if (!ownSeen) throw new CalendarError('UNCERTAIN');
   }
   async synchronize(input: GoogleEventInput) {
+    if (!this.canSynchronize()) throw new CalendarError('DENIED');
     const eventId = googleAppointmentId(input.id);
     const events = '/calendars/' + encodeURIComponent(this.auth.calendarId) + '/events';
     const path = events + '/' + eventId;

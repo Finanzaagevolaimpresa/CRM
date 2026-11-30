@@ -22,8 +22,13 @@ export type AppointmentCommand = z.infer<typeof appointmentCommandSchema>;
  * A LOCAL label alone is insufficient after a previous provider connection. */
 export function isLocalCalendarAppointment(calendar: { mode: string; googleCalendarId: string | null; credentialReference: string | null },
   appointment: { syncState: string; externalEventId: string | null; externalEtag: string | null }): boolean {
-  return calendar.mode === 'LOCAL' && calendar.googleCalendarId === null && calendar.credentialReference === null
+  const localStorage = calendar.mode === 'LOCAL' && calendar.googleCalendarId === null && calendar.credentialReference === null;
+  const readOnlyConnection = calendar.mode === 'GOOGLE_READ_ONLY' && Boolean(calendar.googleCalendarId && calendar.credentialReference);
+  return (localStorage || readOnlyConnection)
     && appointment.syncState === 'LOCAL' && appointment.externalEventId === null && appointment.externalEtag === null;
+}
+export function hasGoogleCalendar(calendar: { mode: string } | null | undefined) {
+  return calendar?.mode === 'GOOGLE' || calendar?.mode === 'GOOGLE_READ_ONLY';
 }
 export class CalendarError extends Error {
   constructor(readonly code: 'DENIED' | 'STALE' | 'BUSY' | 'OUTSIDE_HOURS' | 'INVALID' | 'UNCONNECTED' | 'UNCERTAIN') { super(code); }
@@ -79,6 +84,6 @@ export function withinAvailability(availability: unknown, interval: { startsAt: 
   return parsed.data.some(row => row.weekday === weekday && minute(start) >= row.startMinute && minute(end) <= row.endMinute);
 }
 export const calendarSyncLabels: Record<string, string> = {
-  LOCAL: 'Salvato nel CRM · Google non collegato', PENDING: 'Salvato · sincronizzazione in attesa',
+  LOCAL: 'Salvato nel CRM', PENDING: 'Salvato · sincronizzazione in attesa',
   SYNCED: 'Sincronizzato', ERROR: 'Sincronizzazione in errore', UNCERTAIN: 'Esito da riconciliare',
 };

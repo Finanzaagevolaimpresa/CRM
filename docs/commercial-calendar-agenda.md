@@ -1,5 +1,7 @@
 # Agenda settimanale commerciale
 
+L'[estensione del 30 novembre](calendar-account-extension.md) mantiene questa griglia e separa l'agenda personale dai permessi Lead. Aggiunge collegamenti Google nominativi in sola consultazione; HighLevel e LeadConnector restano esclusi. La diagnosi storica qui sotto non estende il perimetro del nuovo mandato.
+
 Calendari mostra la settimana lunedì–domenica contenente la data scelta, in Europe/Rome. Precedente, Questa settimana e Successiva conservano il referente selezionato. Giorno e Settimana cambiano la vista senza nuove letture del provider; il clic sull'intestazione apre quel giorno. La griglia ha un asse orario, eventi sovrapposti affiancati e una fascia per gli eventi di tutto il giorno. Lo scorrimento è interno alla griglia, anche su mobile. I confini seguono le mezzanotti locali. Nei soli giorni del cambio d'ora gli impegni sono presentati in elenco temporale con gli orari espliciti, evitando un asse di 24 ore falso.
 
 La griglia legge gli stessi dati del percorso esistente: LeadAppointment del calendario selezionato, sovrapposti alla settimana, in tutti gli stati; Lead.nextActionDate per il referente assegnato, escludendo le schede eliminate. Una prenotazione BOOKED già rappresentata non duplica la prossima azione dello stesso lead. I richiami storici sono istanti senza durata inventata. Un valore senza setterNextKind è una “Prossima azione”; VIDEO e CALLBACK conservano le rispettive etichette. Lead.nextAction, note libere, Task e fonti esterne non sono interpretati come appuntamenti.

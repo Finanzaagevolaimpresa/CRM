@@ -1,5 +1,7 @@
 # Calendari personali e lettura delle notifiche
 
+Per l'estensione nominativa del 30 novembre 2026 e la matrice attuale dei ruoli vedere [Agenda personale e collegamenti Google](calendar-account-extension.md). Le sezioni sul pilota qui sotto conservano il comportamento e le qualifiche delle consegne precedenti; i nuovi collegamenti sono in sola consultazione e non ereditano la sincronizzazione del pilota.
+
 ## Notifiche
 
 **Notifiche → Attive → Apri** registra la lettura della persona autenticata prima di aprire la destinazione autorizzata. Il contatore e l’elenco usano lo stesso filtro, anche per gli avvisi ricavati da task, richiami, offerte e assegnazioni. Un secondo clic conserva la prima ricevuta. La lettura non completa il task e non toglie il lead dalla sua coda.

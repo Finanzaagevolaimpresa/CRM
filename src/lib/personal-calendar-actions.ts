@@ -5,8 +5,8 @@ import { requirePermission, requireSession } from './auth';
 import { prisma } from './prisma';
 import { leadVisibilityWhere } from './core-query-policy';
 import { assertTechnicalServerAction } from './technical-server-guards';
-import { beginGoogleCalendarConnection, connectedCalendarAdapter } from './google-calendar-oauth';
-import { appointmentCommandSchema, CalendarError, calendarErrorMessage as message } from './personal-calendar-contract';
+import { beginGoogleCalendarConnection, connectedCalendarAdapter, disconnectReadOnlyGoogleCalendar } from './google-calendar-oauth';
+import { appointmentCommandSchema, CalendarError, calendarErrorMessage as message, hasGoogleCalendar } from './personal-calendar-contract';
 import { saveCalendarAvailability, saveLeadAppointment, synchronizeLeadAppointment } from './personal-calendar';
 
 export async function saveAvailabilityAction(raw: unknown) {
@@ -23,6 +23,14 @@ export async function connectGoogleCalendarAction() {
   catch { redirect('/calendars?connection=unavailable'); }
   redirect(target);
 }
+export async function disconnectGoogleCalendarAction() {
+  await assertTechnicalServerAction('personal-calendar-actions:disconnectGoogleCalendarAction');
+  const actor = await requireSession();
+  try { await disconnectReadOnlyGoogleCalendar(prisma, actor); }
+  catch { redirect('/calendars?connection=unavailable'); }
+  revalidatePath('/calendars');
+  redirect('/calendars?connection=disconnected');
+}
 export async function saveAppointmentAction(raw: unknown) {
   await assertTechnicalServerAction('personal-calendar-actions:saveAppointmentAction');
   const actor = await requirePermission('lead.write');
@@ -32,9 +40,10 @@ export async function saveAppointmentAction(raw: unknown) {
     if (!lead) throw new CalendarError('DENIED');
     const calendar = await prisma.personalCalendar.findUnique({ where: { id: input.calendarId } });
     if (!calendar) throw new CalendarError('DENIED');
-    const adapter = calendar.mode === 'GOOGLE' ? await connectedCalendarAdapter(prisma, calendar.userId) : undefined;
+    const adapter = hasGoogleCalendar(calendar) && (calendar.mode === 'GOOGLE' || input.operation === 'BOOK')
+      ? await connectedCalendarAdapter(prisma, calendar.userId) : undefined;
     const row = await saveLeadAppointment(prisma, actor, input, adapter);
-    const sync = adapter ? await synchronizeLeadAppointment(prisma, actor, row.id, adapter) : null;
+    const sync = calendar.mode === 'GOOGLE' && adapter ? await synchronizeLeadAppointment(prisma, actor, row.id, adapter) : null;
     for (const path of ['/calendars', '/dashboard', '/leads/work', '/leads/' + input.leadId]) revalidatePath(path);
     return { ok: true, message: sync && !sync.ok ? 'Appuntamento salvato. Sincronizzazione da verificare nella scheda.' : input.operation === 'CANCEL' ? 'Appuntamento annullato.' : 'Appuntamento salvato.' };
   } catch (error) { return { ok: false, message: message(error) }; }

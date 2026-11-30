@@ -33,6 +33,7 @@ const fileRoutes = new Set([
 export function technicalFileRouteAllowed(route: string) { return fileRoutes.has(route); }
 const allowedActions = new Set([
   'personal-calendar-actions:saveAvailabilityAction', 'personal-calendar-actions:connectGoogleCalendarAction',
+  'personal-calendar-actions:disconnectGoogleCalendarAction',
   'shared-operational-actions:saveSharedOperationalAction', 'shared-operational-actions:settleSharedOperationalAction',
   'login-actions:loginAction', 'login-actions:logoutAction',
   'user-account-actions:saveAccountProfile', 'user-account-actions:saveOwnPassword',

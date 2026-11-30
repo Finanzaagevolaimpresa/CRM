@@ -6,7 +6,7 @@ import { prisma } from './prisma';
 import { CommercialLeadInboxError } from './commercial-lead-inbox-contract';
 import { saveSetterCall } from './commercial-lead-inbox';
 import { prepareSetterCommand, SetterInputError, type SetterCommand } from './lead-setter-contract';
-import { CalendarError, calendarErrorMessage } from './personal-calendar-contract';
+import { CalendarError, calendarErrorMessage, hasGoogleCalendar } from './personal-calendar-contract';
 import { connectedCalendarAdapter } from './google-calendar-oauth';
 import { synchronizeLeadAppointment } from './personal-calendar';
 import { leadVisibilityWhere } from './core-query-policy';
@@ -24,7 +24,7 @@ export async function saveSetterCallAction(input: SetterCommand) {
     // A connection lost afterwards must not hide that existing receipt.
     const prior = await prisma.leadSetterCall.findFirst({ where: { id: value.id, leadId: value.leadId, actorId: actor.userId }, select: { id: true } });
     const calendar = value.appointment ? await prisma.personalCalendar.findUnique({ where: { id: value.appointment.calendarId } }) : null;
-    const provider = !prior && calendar?.mode === 'GOOGLE' ? await connectedCalendarAdapter(prisma, calendar.userId) : undefined;
+    const provider = !prior && calendar && hasGoogleCalendar(calendar) ? await connectedCalendarAdapter(prisma, calendar.userId) : undefined;
     const receipt = await saveSetterCall(prisma, { userId: actor.userId, sessionId: actor.sessionId }, input, provider);
     let syncPending = false;
     if (receipt.appointmentId) {
