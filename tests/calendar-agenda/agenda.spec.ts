@@ -46,7 +46,7 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await expect(busy.first()).toContainText('09:00 – 09:15');
     await expect(busy.locator('a')).toHaveCount(0);
     expect(await busy.allTextContents()).not.toContain('Ada Esempio');
-    await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(6);
+    await expect(grid.locator('[data-calendar-entry="google-event"]')).toHaveCount(7);
     await expect(appointment.getByRole('button', { name: 'Dettagli Google', exact: true })).toHaveCount(1);
     await appointment.getByRole('button', { name: 'Apri appuntamento', exact: true }).click();
     const crmDialog = page.getByRole('dialog', { name: 'Appuntamento CRM · Ada Esempio', exact: true });
@@ -60,6 +60,24 @@ test('commercial week opens CRM records and own Google details, deduplicates the
     await expect(grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Giornata dimostrativa', exact: true }) })).toContainText('Tutto il giorno');
     await expect(grid.getByRole('button', { name: 'Riunione ricorrente', exact: true })).toBeVisible();
     await expect(grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: 'Promemoria Google', exact: true }) })).toContainText('Disponibile · Da confermare');
+    // Short cards must show their complete summary without an inner scrollbar,
+    // and a card at midnight must fit inside the scrollable agenda, not be cut off.
+    for (const title of ['Riunione ricorrente', 'Promemoria Google', 'Chiusura giornata']) {
+      const card = grid.locator('[data-calendar-entry="google-event"]').filter({ has: page.getByRole('button', { name: title, exact: true }) });
+      const geometry = await card.evaluate(element => {
+        const box = element.getBoundingClientRect(), timeline = element.parentElement!.parentElement!.getBoundingClientRect();
+        return { height: box.height, fitsContents: element.scrollHeight <= element.clientHeight + 1,
+          fitsTimeline: box.bottom <= timeline.bottom + 1 };
+      });
+      expect(geometry.height).toBeGreaterThanOrEqual(90);
+      expect(geometry.fitsContents, title).toBe(true);
+      expect(geometry.fitsTimeline, title).toBe(true);
+    }
+    const late = grid.getByRole('button', { name: 'Chiusura giornata', exact: true });
+    await late.focus(); await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Chiusura giornata', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByLabel('Scorrimento agenda', { exact: true }).evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: info.outputPath('agenda-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'Giorno', exact: true }).click();
     await expect(grid.locator(':scope > section')).toHaveCount(1);

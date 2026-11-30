@@ -4,10 +4,17 @@ import { timelineMinutes, timelineLanes, romeClockChangeDay } from '../src/lib/c
 
 test('timeline clips at Rome midnights and separates overlapping visual labels without inventing a legacy duration', () => {
   assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-30T08:00:00Z'), new Date('2026-11-30T09:00:00Z')), { start: 540, end: 600 });
-  assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-30T08:00:00Z'), null), { start: 540, end: 576 });
+  assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-30T08:00:00Z'), null), { start: 540, end: 588 });
   assert.deepEqual(timelineMinutes('2026-11-30', new Date('2026-11-29T22:00:00Z'), new Date('2026-11-30T01:00:00Z')), { start: 0, end: 120 });
   const positions = timelineLanes([{ start: 540, end: 600 }, { start: 570, end: 630 }, { start: 600, end: 660 }, { start: 660, end: 720 }]);
   assert.deepEqual(positions, [{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }, { lane: 0, lanes: 2 }, { lane: 0, lanes: 1 }]);
+});
+test('short and late-night cards retain readable space, including in overlap packing', () => {
+  const short = timelineMinutes('2026-11-30', new Date('2026-11-30T22:50:00Z'), new Date('2026-11-30T22:55:00Z'));
+  const midnight = timelineMinutes('2026-11-30', new Date('2026-11-30T22:59:00Z'), new Date('2026-11-30T23:00:00Z'));
+  assert.equal(midnight.start, 1439);
+  assert.equal(midnight.end - midnight.start, 48);
+  assert.deepEqual(timelineLanes([short, midnight]), [{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }]);
 });
 test('clock-change days use an ordered list instead of a misleading 24-hour timeline', () => {
   assert(romeClockChangeDay('2026-03-29')); assert(romeClockChangeDay('2026-10-25'));
