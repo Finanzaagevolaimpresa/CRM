@@ -1,3 +1,4 @@
+import { canReadContractBinary } from './contract-file-access';
 import { assertProjectOperational as lockOperationalProject, ProjectUnavailableError } from './project-lifecycle-lock';
 import { canAccessFinancialDocument } from './financial-document-access';
 import { ordinaryDocumentVisibilityAllows } from './technical-document-visibility';
@@ -285,6 +286,7 @@ export async function exportEngagementWorkPackage(db: Db, claimed: AuthSession, 
         tx.document.findUnique({ where: { id: material.documentId } }),
       ]);
       if (!document || !version || !await canAccessFinancialDocument(tx, current, document) || version.documentId !== document.id || version.checksum !== material.checksum) throw new EngagementDossierError('DENIED');
+      if (!await canReadContractBinary(tx, current, document)) throw new EngagementDossierError('DENIED');
       let data: Buffer;
       try { data = await (runtime.readDocument ?? readPrivateDocumentBounded)(version.storagePath, Math.min(25 * 1024 * 1024, WORK_PACKAGE_MAX_BYTES - total)); }
       catch { throw new EngagementDossierError('NOT_READY'); }

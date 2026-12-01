@@ -42,7 +42,7 @@ authority | cmp - "$FLOW_EVIDENCE/email-authority-before.json"
 node --import tsx tests/operational-flow/schema77-personal-email-fixture.ts --verify
 node node_modules/prisma/build/index.js migrate deploy > "$FLOW_EVIDENCE/migrate.log"
 ledger > "$FLOW_EVIDENCE/ledger"
-test "$(wc -l < "$FLOW_EVIDENCE/ledger")" -eq 78
+test "$(wc -l < "$FLOW_EVIDENCE/ledger")" -eq 79
 head -n 77 "$FLOW_EVIDENCE/ledger" | cmp - "$FLOW_EVIDENCE/prefix-ledger"
 legacy | cmp - "$FLOW_EVIDENCE/legacy-before.json"
 authority | cmp - "$FLOW_EVIDENCE/email-authority-before.json"
@@ -52,4 +52,4 @@ test "$(query 'SELECT count(*) FROM "WorkflowEnrollment"')" = 0
 for table in WorkflowServiceCredential WorkflowServiceGrant WorkflowServiceInvocation WorkflowServiceMessage WorkflowServiceNotice; do
   test "$(query "SELECT count(*) FROM \"$table\"")" = 0
 done
-printf '{"synthetic":true,"prefix":77,"candidate":78,"injectedFailureRolledBack":true,"personalEmailStructureRestoredAfterFailure":true,"legacyLeadPreserved":true,"legacyPersonalDecisionPreserved":true,"personalEmailAuthorityPreserved":true,"emptyServiceAuthority":true,"emptyMarketingEpoch":true,"providersActivated":false}\n' > "$FLOW_EVIDENCE/schema.json"
+printf '{"synthetic":true,"prefix":77,"candidate":79,"qualifiedHistoricalSql":78,"injectedFailureRolledBack":true,"personalEmailStructureRestoredAfterFailure":true,"legacyLeadPreserved":true,"legacyPersonalDecisionPreserved":true,"personalEmailAuthorityPreserved":true,"emptyServiceAuthority":true,"emptyMarketingEpoch":true,"providersActivated":false}\n' > "$FLOW_EVIDENCE/schema.json"

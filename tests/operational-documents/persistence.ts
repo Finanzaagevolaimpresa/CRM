@@ -100,7 +100,9 @@ test('conversione nativa mantiene elenco cliente, storia e PDF esatti del lead e
     templateCommandId: f.proformaPublication.commandId, dueDate: '2027-05-31', confirmed: true };
   const prepared = await createOperationalProforma(db, f.owner.session, input);
   const before = await readOperationalDocument(db, f.owner.session, draft.id), oldProforma = await readOperationalDocument(db, f.owner.session, prepared.id);
-  const route = actualDocumentPdfRoute(db, f.owner.session), pdfBefore = await route(draft.id), proformaBefore = await route(prepared.id);
+  const route = actualDocumentPdfRoute(db, f.owner.session), adminRoute = actualDocumentPdfRoute(db, f.admin.session);
+  assert.equal((await route(draft.id)).status, 404, 'Contract binary export is Admin-only, including before conversion');
+  const pdfBefore = await adminRoute(draft.id), proformaBefore = await route(prepared.id);
   assert.equal(pdfBefore.status, 200); assert.equal(proformaBefore.status, 200);
   const pdfBytes = Buffer.from(await pdfBefore.arrayBuffer()), proformaBytes = Buffer.from(await proformaBefore.arrayBuffer());
   const converted = await convertUnlinkedLeadToClient(db, f.owner.session, { id: f.lead.id, expectedVersion: f.lead.updatedAt.toISOString(), type: 'societa' });
@@ -116,7 +118,7 @@ test('conversione nativa mantiene elenco cliente, storia e PDF esatti del lead e
     const ids = (await operationalDocumentOptions(db, f.owner.session, context)).documents.map(row => row.id);
     assert(ids.includes(draft.id)); assert(ids.includes(prepared.id));
   }
-  assert(pdfBytes.equals(Buffer.from(await (await route(draft.id)).arrayBuffer())));
+  assert(pdfBytes.equals(Buffer.from(await (await adminRoute(draft.id)).arrayBuffer())));
   assert(proformaBytes.equals(Buffer.from(await (await route(prepared.id)).arrayBuffer())));
   assert.deepEqual(await createOperationalProforma(db, f.owner.session, { ...input, commandId: randomUUID() }), { id: prepared.id, replay: true });
   const next = await createOperationalProforma(db, f.owner.session, { ...input, commandId: randomUUID(), dueDate: '2027-06-30' });

@@ -284,7 +284,7 @@ async function main() {
     };
     assert.ok(data.dossiers.length >= 3 && data.versions.length >= 3 && data.reviews.length >= 3);
     assert.ok(data.exports.length >= 3 && data.authorizations.length >= 3 && data.receipts.length >= 3);
-    assert.equal(data.ledger.length, 78);
+    assert.equal(data.ledger.length, 79);
     assert.deepEqual(data.sharedUpdates.map(row => row.id).sort(), [...sharedFixture.updates].sort());
     assert.equal(data.sharedAudit.length, 2);
     assert.equal(data.sharedUpdates.filter(row => row.correctionOfId).length, 1);

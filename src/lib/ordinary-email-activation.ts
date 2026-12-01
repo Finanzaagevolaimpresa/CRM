@@ -1,3 +1,5 @@
+const CONTRACT_SIGNING_MIGRATION = '20261201160000_contract_signing_workspace';
+const CONTRACT_SIGNING_MIGRATION_SHA256 = '097247bd3cff6e294d2f12937900b439818905263de8729b882f61551103915f';
 const OPERATIONAL_FLOW_MIGRATION = '20261126120000_operational_flow_v1';
 const OPERATIONAL_FLOW_MIGRATION_SHA256 = 'bc0d309d67cbd368616ecf6e6686034c5a5498c938305a267dc6ba2813eb0111';
 const LEAD_SETTER_MIGRATION = '20261125120000_lead_setter_workflow_v1';
@@ -102,7 +104,7 @@ export async function activateOrdinaryEmail(db: Pick<PrismaClient, '$transaction
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('FAI_ORDINARY_EMAIL_ACTIVATION_V1'))`;
     if (!await lockRegisteredPrivilegedStepUpKey(tx, key)) denied();
-    const [state] = await tx.$queryRaw<Array<{ database: string; count: number; complete: boolean; checksum: string | null; contextChecksum: string | null; updatesChecksum: string | null; videosChecksum: string | null; updateEmailChecksum: string | null; selectiveLeadChecksum: string | null; selectiveClientChecksum: string | null; selectivePracticeChecksum: string | null; selectiveDocumentChecksum: string | null; selectivePracticeDocumentChecksum: string | null; selectiveCompanyChecksum: string | null; selectivePersonChecksum: string | null; selectiveLeadEditChecksum: string | null; adminRequestChecksum: string; technicalWorkItemChecksum: string; technicalUploadChecksum: string; technicalAcquisitionChecksum: string; adminLifecycleChecksum: string; adminResidualChecksum: string; ordinaryRecoveryChecksum: string; operationalFlowChecksum: string; leadSetterChecksum: string; sharedOperationalChecksum: string; adminRecordChecksum: string; recordReminderChecksum: string; historicalContactChecksum: string; technicalPrivateItemChecksum: string; technicalAssignmentChecksum: string | null; now: Date }>>`
+    const [state] = await tx.$queryRaw<Array<{ database: string; count: number; complete: boolean; checksum: string | null; contextChecksum: string | null; updatesChecksum: string | null; videosChecksum: string | null; updateEmailChecksum: string | null; selectiveLeadChecksum: string | null; selectiveClientChecksum: string | null; selectivePracticeChecksum: string | null; selectiveDocumentChecksum: string | null; selectivePracticeDocumentChecksum: string | null; selectiveCompanyChecksum: string | null; selectivePersonChecksum: string | null; selectiveLeadEditChecksum: string | null; adminRequestChecksum: string; technicalWorkItemChecksum: string; technicalUploadChecksum: string; technicalAcquisitionChecksum: string; adminLifecycleChecksum: string; adminResidualChecksum: string; ordinaryRecoveryChecksum: string; contractSigningChecksum: string; operationalFlowChecksum: string; leadSetterChecksum: string; sharedOperationalChecksum: string; adminRecordChecksum: string; recordReminderChecksum: string; historicalContactChecksum: string; technicalPrivateItemChecksum: string; technicalAssignmentChecksum: string | null; now: Date }>>`
       SELECT current_database() AS database, clock_timestamp() AS now,
         (SELECT count(*)::integer FROM "_prisma_migrations") AS count,
         (SELECT bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL AND applied_steps_count=1) FROM "_prisma_migrations") AS complete,
@@ -133,9 +135,10 @@ export async function activateOrdinaryEmail(db: Pick<PrismaClient, '$transaction
         (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${ORDINARY_RECOVERY_MIGRATION}) AS "ordinaryRecoveryChecksum",
         (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${SHARED_OPERATIONAL_MIGRATION}) AS "sharedOperationalChecksum",
         (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${LEAD_SETTER_MIGRATION}) AS "leadSetterChecksum",
-        (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${OPERATIONAL_FLOW_MIGRATION}) AS "operationalFlowChecksum"`;
+        (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${OPERATIONAL_FLOW_MIGRATION}) AS "operationalFlowChecksum",
+        (SELECT checksum FROM "_prisma_migrations" WHERE migration_name=${CONTRACT_SIGNING_MIGRATION}) AS "contractSigningChecksum"`;
     const observed = Date.parse(plan.observedAt), expiry = Date.parse(plan.validUntil);
-    if (state.database !== plan.targetDatabase || state.count !== 78 || !state.complete || state.checksum !== MIGRATION_SHA256
+    if (state.database !== plan.targetDatabase || state.count !== 79 || !state.complete || state.checksum !== MIGRATION_SHA256
       || state.contextChecksum !== CONTEXT_MIGRATION_SHA256
       || state.updatesChecksum !== UPDATES_MIGRATION_SHA256
       || state.videosChecksum !== VIDEOS_MIGRATION_SHA256
@@ -160,6 +163,7 @@ export async function activateOrdinaryEmail(db: Pick<PrismaClient, '$transaction
       || state.adminLifecycleChecksum !== ADMIN_LIFECYCLE_MIGRATION_SHA256
       || state.adminResidualChecksum !== ADMIN_RESIDUAL_MIGRATION_SHA256
       || state.ordinaryRecoveryChecksum !== ORDINARY_RECOVERY_MIGRATION_SHA256
+      || state.contractSigningChecksum !== CONTRACT_SIGNING_MIGRATION_SHA256
       || state.operationalFlowChecksum !== OPERATIONAL_FLOW_MIGRATION_SHA256
       || state.leadSetterChecksum !== LEAD_SETTER_MIGRATION_SHA256
       || state.sharedOperationalChecksum !== SHARED_OPERATIONAL_MIGRATION_SHA256

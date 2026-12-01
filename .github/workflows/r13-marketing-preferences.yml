@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
-      - name: Bind exact candidate schema78 and preserve historical migrations
+      - name: Bind exact candidate schema79 and preserve historical migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -62,7 +62,7 @@ jobs:
               (SELECT count(*) FROM public."MarketingPreferenceEvent"),
               (SELECT count(*) FROM public."MarketingPreferenceEpoch"),
               (SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, $$r13_marketing_$$))
-          ')" = '78|0|0|0|0'
+          ')" = '79|0|0|0|0'
       - name: Lint, unit tests, full typecheck and build with locked dependencies
         shell: bash
         run: |

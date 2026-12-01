@@ -25,7 +25,7 @@ test('R13 schema is carried by78 while policy and public runtime remain dormant'
   assert.equal(marketingWithdrawalRuntime(), null);
   assert.equal((await createWithdrawalPost()(new Request('https://r13.invalid/'))).status, 503);
   assert.equal(PROPOSED_POLICY.approvalReference, null);
-  assert.equal(readdirSync('prisma/migrations').filter(name => /^\d/u.test(name)).length, 78);
+  assert.equal(readdirSync('prisma/migrations').filter(name => /^\d/u.test(name)).length, 79);
   const sql = readFileSync('prisma/proposals/r13-marketing-preferences/migration.sql', 'utf8');
   assert.match(sql, /BEGIN;[\s\S]*COMMIT;/u);
   const candidate = readFileSync('prisma/migrations/20261126120000_operational_flow_v1/migration.sql', 'utf8').replaceAll('\r\n', '\n');

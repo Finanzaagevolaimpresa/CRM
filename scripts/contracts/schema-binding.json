@@ -1,0 +1,8 @@
+{
+  "baseline": "7372dda416f08baab152cd6eaee1e861cf964517",
+  "baselineTree": "4411f162f00a7ba5ebb0e18069353145ee1f847f",
+  "historicalMigrationCount": 78,
+  "migration": "20261201160000_contract_signing_workspace",
+  "schemaSha256": "46f7b7ccc8ba20affe3d4a8e955e339f9eb7d928e07d28145859bd373b4ab3c2",
+  "migrationSha256": "097247bd3cff6e294d2f12937900b439818905263de8729b882f61551103915f"
+}

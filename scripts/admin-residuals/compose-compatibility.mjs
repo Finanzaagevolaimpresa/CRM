@@ -272,7 +272,7 @@ try {
     assert(emitted.includes('withTechnicalPage') || emitted.includes('assertTechnicalFileRoute') || emitted.includes('assertTechnicalServerAction'));
   }
   console.log(JSON.stringify({ protocol: 'ADMIN_PRIVACY_COMPATIBILITY_SOURCE_V2', baseline, baselineTree, privacyBase,
-    candidate, candidateTree: git(['rev-parse', candidate + '^{tree}']), commit, tree, schema: 78,
+    candidate, candidateTree: git(['rev-parse', candidate + '^{tree}']), commit, tree, schema: 79,
     sqlSha256: flow.migrationSha256, priorSql77Sha256: setter.migrationSha256, priorSql76Sha256: shared.migrationSha256, priorSql75Sha256: recovery.migrationSha256, priorSql74Sha256: binding.migrationSha256,
     files, importClosure: dependencies, mandatoryBoundaries, omittedPages, stoppedActions,
     mandatoryTechnicalCeilingRetained: true, unmodifiedHistoricalRecovery: false,

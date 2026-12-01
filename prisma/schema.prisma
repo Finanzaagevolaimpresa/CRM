@@ -371,6 +371,8 @@ enum ServiceCatalogRevisionStatus {
 }
 
 model User {
+  ownedContractWorkspaces ContractWorkspace[] @relation("ContractWorkspaceOwner")
+  contractSigningInvitations ContractSigningInvitation[] @relation("ContractInvitationActor")
   workflowServiceCredentials WorkflowServiceCredential[]
   workflowServiceGrants WorkflowServiceGrant[]
   workflowServiceNotices WorkflowServiceNotice[]
@@ -487,6 +489,7 @@ model User {
 }
 
 model InternalSession {
+  contractSigningInvitations ContractSigningInvitation[]
   workflowServiceGrants WorkflowServiceGrant[]
   googleCalendarOAuthStates GoogleCalendarOAuthState[]
   operationalDocuments OperationalDocument[] @relation("OperationalDocumentSession")
@@ -1253,6 +1256,7 @@ model CumulabilityAssessment {
 }
 
 model Document {
+  contractSigningEvidence ContractSigningEvidence?
   operationalState AdminOperationalState? @relation("AdminPrivateDocumentState")
   technicalAcquisition TechnicalDocumentAcquisition?
   id                    String         @id @default(cuid())
@@ -4382,6 +4386,8 @@ model GoogleCalendarCredential {
   user User @relation(fields: [userId], references: [id], onDelete: Restrict)
 }
 model OperationalDocument {
+  currentContractWorkspace ContractWorkspace?
+  signingRevision ContractWorkspaceRevision?
   actor User @relation("OperationalDocumentActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   session InternalSession @relation("OperationalDocumentSession", fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   lead Lead? @relation(fields: [leadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -4410,6 +4416,87 @@ model OperationalDocument {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   @@index([leadId, createdAt])
   @@index([clientId, createdAt])
+}
+
+// A contract's operator ownership is independent of permission to read its source.
+// Every saved revision keeps the existing immutable OperationalDocument snapshot.
+model ContractWorkspace {
+  owner User @relation("ContractWorkspaceOwner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "contract_workspace_owner_fk")
+  currentDocument OperationalDocument @relation(fields: [currentDocumentId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "contract_workspace_current_fk")
+  id String @id @db.Uuid
+  ownerId String
+  currentDocumentId String @unique @db.Uuid
+  version Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  revisions ContractWorkspaceRevision[]
+  invitations ContractSigningInvitation[]
+  @@index([ownerId, updatedAt])
+}
+model ContractWorkspaceRevision {
+  documentId String @id @db.Uuid
+  workspaceId String @db.Uuid
+  revision Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  document OperationalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  workspace ContractWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitations ContractSigningInvitation[]
+  @@unique([workspaceId, revision])
+}
+model ContractSigningInvitation {
+  actor User @relation("ContractInvitationActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "contract_invitation_actor_fk")
+  session InternalSession @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "contract_invitation_session_fk")
+  id String @id @db.Uuid
+  workspaceId String @db.Uuid
+  documentId String @db.Uuid
+  actorId String
+  sessionId String @db.Uuid
+  requestHash String @db.Char(64)
+  recipient String @db.VarChar(254)
+  signerName String @db.VarChar(160)
+  tokenHash String @unique @db.Char(64)
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  otpHash String? @db.Char(64)
+  otpExpiresAt DateTime? @db.Timestamptz(3)
+  otpAttempts Int @default(0)
+  otpRequests Int @default(0)
+  otpRequestedAt DateTime? @db.Timestamptz(3)
+  grantHash String? @unique @db.Char(64)
+  grantExpiresAt DateTime? @db.Timestamptz(3)
+  verifiedAt DateTime? @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  workspace ContractWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revision ContractWorkspaceRevision @relation(fields: [documentId], references: [documentId], onDelete: Restrict, onUpdate: Restrict)
+  mails ContractSigningMail[]
+  evidence ContractSigningEvidence?
+  @@index([workspaceId, createdAt])
+}
+model ContractSigningMail {
+  id String @id @db.Uuid
+  invitationId String @db.Uuid
+  purpose String @db.VarChar(20)
+  outcome String @db.VarChar(24)
+  providerReceipt String? @db.VarChar(160)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  settledAt DateTime? @db.Timestamptz(3)
+  invitation ContractSigningInvitation @relation(fields: [invitationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([invitationId, purpose])
+}
+model ContractSigningEvidence {
+  artifact Document @relation(fields: [artifactDocumentId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "contract_evidence_artifact_fk")
+  id String @id @db.Uuid
+  invitationId String @unique @db.Uuid
+  documentId String @unique @db.Uuid
+  artifactDocumentId String @unique
+  originalSha256 String @db.Char(64)
+  artifactSha256 String @db.Char(64)
+  evidenceSha256 String @db.Char(64)
+  kind String @db.VarChar(32)
+  evidence Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  invitation ContractSigningInvitation @relation(fields: [invitationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 }
 model OperationalDocumentDecision {
   document OperationalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)

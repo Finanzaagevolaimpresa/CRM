@@ -122,9 +122,9 @@ case "$VNX03_QUALIFICATION_PROFILE" in
     node scripts/vnx03/verify-candidate-communications-scope.mjs
     export VNX03_EXPECTED_MIGRATIONS=74
     ;;
-  candidate-schema78)
+  candidate-schema79)
     node scripts/vnx03/verify-candidate-communications-scope.mjs
-    export VNX03_EXPECTED_MIGRATIONS=78
+    export VNX03_EXPECTED_MIGRATIONS=79
     ;;
   candidate-schema77)
     node scripts/vnx03/verify-candidate-communications-scope.mjs

@@ -27,8 +27,8 @@ function canonicalReceipt(value: unknown) {
   assert(value && typeof value === 'object' && !Array.isArray(value));
   const row = value as Record<string, unknown>;
   assert.equal(row.protocol, 'PR140_RELEASE_R05');
-  assert.equal(row.status, 'CI_SCHEMA78_OPERATIONAL_FLOW_COMPATIBLE_RETURN_PASS');
-  assert.equal(row.synthetic, true); assert.equal(row.productionAdmitted, false); assert.equal(row.schema, 78);
+  assert.equal(row.status, 'CI_SCHEMA79_CONTRACTS_BASE_COMPATIBLE_RETURN_PASS');
+  assert.equal(row.synthetic, true); assert.equal(row.productionAdmitted, false); assert.equal(row.schema, 79);
   assert.equal(row.candidateCommit, recovery.commit); assert.equal(row.candidateTree, recovery.tree);
   assert.equal(row.candidateImageId, recovery.imageId); assert.equal(row.imageArchiveSha256, recovery.archiveSha256);
   return row;
@@ -110,7 +110,7 @@ async function stdinJson() {
 async function ledger(db: PrismaClient) {
   const rows = await db.$queryRaw<Array<{ migration_name: string; checksum: string; finished_at: Date; rolled_back_at: Date | null; applied_steps_count: number }>>`
     SELECT migration_name,checksum,finished_at,rolled_back_at,applied_steps_count FROM "_prisma_migrations" ORDER BY migration_name`;
-  assert.equal(rows.length, 78);
+  assert.equal(rows.length, 79);
   for (const row of rows) { hash64(row.checksum); assert(row.finished_at); assert.equal(row.rolled_back_at, null); assert.equal(row.applied_steps_count, 1); }
   return digest(rows);
 }
@@ -247,7 +247,7 @@ function finish(path: string) {
     candidateCommit, candidateTree, candidateImageId: results[0].imageId,
     recoveryCommit: recovery.commit, recoveryTree: recovery.tree, recoveryImageId: recovery.imageId,
     candidateImage: results[0].imageId, returnCommit: recovery.commit, returnImage: recovery.imageId,
-    schema: 78, liveSessionsPreserved: true, ledgerUnchanged: true, databaseNotRestarted: true, documentsPreserved: true,
+    schema: 79, liveSessionsPreserved: true, ledgerUnchanged: true, databaseNotRestarted: true, documentsPreserved: true,
     calendarPilotEnabledThroughout: true, encryptedCredentialsPreserved: true, oauthAttemptsPreserved: true,
     calendarSha256: current.calendarSha256, serviceGatesOff: true, sameAuthSecret: true, sameCookiesVerified: true,
     executedImages: true, documentsUnchanged: true, registryContinuityPreserved: true, existingSessionsPreserved: true,
@@ -259,7 +259,7 @@ function finish(path: string) {
     artifact, phases: results, synthetic: true, production: false, productionAdmitted: false });
 }
 function selfTest() {
-  const good = { protocol: 'PR140_RELEASE_R05', status: 'CI_SCHEMA78_OPERATIONAL_FLOW_COMPATIBLE_RETURN_PASS', schema: 78,
+  const good = { protocol: 'PR140_RELEASE_R05', status: 'CI_SCHEMA79_CONTRACTS_BASE_COMPATIBLE_RETURN_PASS', schema: 79,
     synthetic: true, productionAdmitted: false, candidateCommit: recovery.commit, candidateTree: recovery.tree,
     candidateImageId: recovery.imageId, imageArchiveSha256: recovery.archiveSha256 };
   canonicalReceipt(good); let count = 1;

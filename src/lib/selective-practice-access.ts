@@ -1,3 +1,4 @@
+import { canReadContractBinary } from './contract-file-access';
 import { currentTechnicalRestriction } from './technical-account-membership';
 import { fieldsForDisclosure } from './technical-confidentiality';
 import { selectedDocumentMode } from './selected-document-formats';
@@ -325,6 +326,8 @@ export async function readSharedPracticeDocument(db: PrismaClient, claimed: Auth
     const document = selected.documents.snapshots.find(row => row.versionId === versionId);
     const path = selected.documents.paths.get(versionId);
     if (!document || !path || (download && !document.download) || (!download && selectedDocumentMode(document) !== 'preview')) deny();
+    const source = await tx.document.findUniqueOrThrow({ where: { id: document.documentId } });
+    if (!await canReadContractBinary(tx, state.current, source)) deny();
     const bytes = await readBytes(path, maxPracticeDocumentBytes);
     if (bytes.length > maxPracticeDocumentBytes || createHash('sha256').update(bytes).digest('hex') !== document.checksum) deny();
     const contentType = selectedDocumentResponseMime(document, bytes, download);

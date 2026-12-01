@@ -53,7 +53,7 @@ function fault(event:string):Pick<PrismaClient,'$transaction'>{
 }
 test('schema78 retains the append-only recovery surface and binding guards',options,async()=>{
   const [r]=await db.$queryRaw<Array<{n:bigint}>>`SELECT count(*) AS n FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`;
-  assert.equal(r.n,78n);
+  assert.equal(r.n,79n);
   const [guards]=await db.$queryRaw<Array<{n:bigint}>>`SELECT count(*) AS n FROM pg_trigger WHERE tgname IN
     ('OrdinaryEmailReconciliation_immutable','OrdinaryEmailReconciliation_no_truncate','OrdinaryEmailReconciliation_binding') AND tgenabled='O'`;
   assert.equal(guards.n,3n);

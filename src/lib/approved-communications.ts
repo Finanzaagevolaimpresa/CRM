@@ -1,3 +1,4 @@
+import { canReadContractBinary, canReadContractAttachment } from './contract-file-access';
 import { canAccessFinancialDocument } from './financial-document-access';
 import { assertWorkflowMessageAction, stopPendingWorkflowExecutions } from './workflow-executions';
 import { assertNewsletterMessageAction, denyManualNewsletterTransport } from './workflow-newsletter-admission';
@@ -221,6 +222,7 @@ async function attachments(tx: Tx, current: CommunicationPrincipal, scope: Await
       || (doc.clientServiceId && doc.clientServiceId !== scope.service?.id)
       || !await canAccessFinancialDocument(tx, current, doc) || !canViewDocument(current, { ...doc, client: scope.client, project: doc.projectId ? scope.project : null,
         clientService: doc.clientServiceId ? scope.service : null }, hasPermission(current, 'document.sensitive.read'))) denied();
+    if (!await canReadContractBinary(tx, current, doc)) denied();
     let bytes: Buffer;
     try { bytes = await (runtime.readDocument ?? readPrivateDocumentBounded)(version.storagePath, 20 * 1024 * 1024 - total); }
     catch { denied(); }
@@ -236,6 +238,7 @@ async function attachments(tx: Tx, current: CommunicationPrincipal, scope: Await
     await tx.$queryRaw`SELECT "id" FROM "CommunicationContextFile" WHERE "id"=${fileId}::uuid FOR SHARE`;
     const file = await tx.communicationContextFile.findFirst({ where: { id: fileId, revokedAt: null, ...communicationFileWhere(scope.context) } });
     if (!file || !canReadCommunicationFile(current, file.classification) || !communicationFileFitsClassification(file.classification, classification)) denied();
+    if (!await canReadContractAttachment(tx, current, file)) denied();
     let bytes: Buffer;
     try { bytes = await (runtime.readDocument ?? readPrivateDocumentBounded)(file.storagePath, 20 * 1024 * 1024 - total); }
     catch { denied(); }
