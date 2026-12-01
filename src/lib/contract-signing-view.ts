@@ -15,6 +15,9 @@ const recipientScript = String.raw`
 (() => {
   let token = location.hash.slice(1), document = null;
   history.replaceState(null, '', location.pathname);
+  // Opening another invitation in the same tab must discard the previous view
+  // and run recipient admission again. Fragments never enter the HTTP URL.
+  window.addEventListener('hashchange', () => { if (location.hash) location.reload(); });
   const el = id => window.document.getElementById(id);
   const status = text => { el('status').textContent = text; };
   async function send(payload) {
