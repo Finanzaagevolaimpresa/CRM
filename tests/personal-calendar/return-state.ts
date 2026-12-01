@@ -27,8 +27,9 @@ function canonicalReceipt(value: unknown) {
   assert(value && typeof value === 'object' && !Array.isArray(value));
   const row = value as Record<string, unknown>;
   assert.equal(row.protocol, 'PR140_RELEASE_R05');
-  assert.equal(row.status, 'CI_SCHEMA79_CONTRACTS_BASE_COMPATIBLE_RETURN_PASS');
-  assert.equal(row.synthetic, true); assert.equal(row.productionAdmitted, false); assert.equal(row.schema, 79);
+  // This receipt belongs to the pinned PR264 archive, not the candidate ledger.
+  assert.equal(row.status, 'CI_SCHEMA78_OPERATIONAL_FLOW_COMPATIBLE_RETURN_PASS');
+  assert.equal(row.synthetic, true); assert.equal(row.productionAdmitted, false); assert.equal(row.schema, 78);
   assert.equal(row.candidateCommit, recovery.commit); assert.equal(row.candidateTree, recovery.tree);
   assert.equal(row.candidateImageId, recovery.imageId); assert.equal(row.imageArchiveSha256, recovery.archiveSha256);
   return row;
@@ -259,12 +260,12 @@ function finish(path: string) {
     artifact, phases: results, synthetic: true, production: false, productionAdmitted: false });
 }
 function selfTest() {
-  const good = { protocol: 'PR140_RELEASE_R05', status: 'CI_SCHEMA79_CONTRACTS_BASE_COMPATIBLE_RETURN_PASS', schema: 79,
+  const good = { protocol: 'PR140_RELEASE_R05', status: 'CI_SCHEMA78_OPERATIONAL_FLOW_COMPATIBLE_RETURN_PASS', schema: 78,
     synthetic: true, productionAdmitted: false, candidateCommit: recovery.commit, candidateTree: recovery.tree,
     candidateImageId: recovery.imageId, imageArchiveSha256: recovery.archiveSha256 };
   canonicalReceipt(good); let count = 1;
   for (const [key, value] of Object.entries({ candidateCommit: '0'.repeat(40), candidateTree: '0'.repeat(40), candidateImageId: 'sha256:' + '0'.repeat(64),
-    imageArchiveSha256: '0'.repeat(64), schema: 77, synthetic: false, productionAdmitted: true, status: 'OTHER' })) {
+    imageArchiveSha256: '0'.repeat(64), schema: 79, synthetic: false, productionAdmitted: true, status: 'OTHER' })) {
     assert.throws(() => canonicalReceipt({ ...good, [key]: value })); count++;
   }
   const previousSecret = process.env.AUTH_SECRET, previousCookie = process.env.AUTH_COOKIE_NAME;
