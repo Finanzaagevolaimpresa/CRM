@@ -14,7 +14,10 @@ test('contract ownership is independent of source read grants and overrides', ()
   assert.equal(canAccessOwnedContract({ ...owner, active: false }, 'owner'), false);
   assert.equal(canExportContract(owner), false);
   assert.equal(canExportContract({ role: 'admin' }), true);
-  assert.equal(canExportContract({ role: 'admin', technicalRestricted: true }), false);
+  // The repository's mandatory ceiling exempts Admin; preserve that rule.
+  assert.equal(canExportContract({ role: 'admin', technicalRestricted: true }), true);
+  assert.equal(canAccessOwnedContract({ ...owner, technicalRestricted: true }, 'owner'), false);
+  assert.equal(canExportContract({ role: 'admin', permissionOverrides: [{ permission: 'document.download', allowed: false }] }), false);
   assert.equal(canAccessOwnedContract({ ...owner, permissionOverrides: [{ permission: 'contract.write', allowed: false }] }, 'owner'), false);
 });
 test('invitation requires explicit preview, recipient confirmation and bounded expiry', () => {

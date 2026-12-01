@@ -9,7 +9,23 @@ function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(item => item.isDirectory()
     ? files(path.join(dir, item.name)) : /\.tsx?$/.test(item.name) ? [path.join(dir, item.name)] : []);
 }
-const publicRoutes = new Set(['/api/health', '/api/integrations/website/leads', '/api/integrations/website/leads/v2', '/preferenze-email']);
+// The signer is a separate recipient identity, never an internal CRM role.
+// Its exact route has invitation + email-code admission, covered by the
+// contracts workspace DB/browser denial matrix and the bounded surface below.
+const publicRoutes = new Set(['/api/health', '/api/integrations/website/leads', '/api/integrations/website/leads/v2', '/preferenze-email', '/contract-signing']);
+test('the public contract surface has only recipient admission and no file/export handler', () => {
+  const file = path.join(root, 'app/contract-signing/route.ts');
+  const text = readFileSync(file, 'utf8');
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const handlers = source.statements.filter(s => exported(s) && ts.isFunctionDeclaration(s));
+  assert.deepEqual(handlers.map(s => (s as ts.FunctionDeclaration).name?.text).sort(), ['GET', 'POST']);
+  assert.doesNotMatch(text, /requireSession|readOperationalPdfSource|readOrdinaryDocument|documentStorage|Response\.redirect/);
+  assert.match(text, /requestSchema\.parse/);
+  assert.match(text, /requestContractIdentityCode\(prisma, input, contractSigningRuntime\(\)\)/);
+  assert.match(text, /verifyContractIdentity\(prisma, input\)/);
+  assert.match(text, /readInvitedContract\(prisma, verified\.grant\)/);
+  assert.match(text, /signInvitedContract\(prisma, grant, input, contractSigningRuntime\(\)\)/);
+});
 function exported(node: ts.Node) {
   return ts.canHaveModifiers(node) && ts.getModifiers(node)?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
 }

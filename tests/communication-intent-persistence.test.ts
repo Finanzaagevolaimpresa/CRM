@@ -84,6 +84,7 @@ test('N15 migration 44 is one additive transaction with three dedicated dormant 
     '20261108110000_shared_operational_updates_v1',
     '20261125120000_lead_setter_workflow_v1',
     '20261126120000_operational_flow_v1',
+    '20261201160000_contract_signing_workspace',
   ].includes(name));
   assert.equal(names.length, 44);
   assert.equal(names.at(-1), '20260909120000_n15_dedicated_communication_persistence_v1');

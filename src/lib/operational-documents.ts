@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient, type OperationalDocument } from '@prisma/client';
 import { z } from 'zod';
 import type { AuthSession } from './auth';
 import { canViewClient, canViewLead, canViewProject } from './access-control';
@@ -222,9 +222,9 @@ export async function createOperationalDocument(db: PrismaClient, claimed: AuthS
     await auth.finish(); return { id: input.commandId, replay: false };
   });
 }
-async function readableDocument(tx: Tx, auth: Pick<Authority, 'actor'>, id: string) {
+async function readableDocument(tx: Tx, auth: Pick<Authority, 'actor'>, id: string, loaded?: OperationalDocument) {
   z.string().uuid().parse(id);
-  const row = await tx.operationalDocument.findUnique({ where: { id } });
+  const row = loaded ?? await tx.operationalDocument.findUnique({ where: { id } });
   if (!row || !row.leadId && !row.clientId) deny();
   if (row.kind === 'CONTRACT' && auth.actor.role === 'commerciale') {
     const revision = await tx.contractWorkspaceRevision.findUnique({ where: { documentId: id }, include: { workspace: true } });
@@ -284,18 +284,18 @@ export async function listOwnedOperationalContracts(db: PrismaClient, claimed: A
       ...(auth.actor.role === 'commerciale' ? { OR: [
         { signingRevision: { workspace: { ownerId: auth.actor.id } } },
         { signingRevision: null, actorId: auth.actor.id },
-      ] } : {}) }, orderBy: { createdAt: 'desc' } });
+      ] } : {}) }, include: { signingRevision: { include: { workspace: true } } }, orderBy: { createdAt: 'desc' } });
     const visible = [];
     for (const row of rows) {
       try {
-        const data = await readableDocument(tx, auth, row.id);
-        const revision = await tx.contractWorkspaceRevision.findUnique({ where: { documentId: row.id }, include: { workspace: true } });
+        const revision = row.signingRevision;
         if (revision && revision.workspace.currentDocumentId !== row.id) continue;
+        const data = await readableDocument(tx, auth, row.id, row);
         visible.push({ id: row.id, title: data.snapshot.fields.denominazione, createdAt: row.createdAt, revision: revision?.revision ?? 1 });
       } catch (error) { if (!(error instanceof OperationalDocumentError && error.code === 'DENIED')) throw error; }
     }
     await auth.finish(); return visible;
-  });
+  }, { timeout: 30_000 });
 }
 export async function confirmOperationalDocument(db: PrismaClient, claimed: AuthSession, raw: unknown) {
   const input = documentDecisionCommand.parse(raw);

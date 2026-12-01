@@ -213,7 +213,6 @@ export function verifyCommunicationSchema() {
   assert.equal(hash(contractsPath), contracts.migrationSha256, 'CONTRACTS_MIGRATION_HASH');
   assert.equal(git('rev-parse', `${contracts.baseline}^{tree}`), contracts.baselineTree, 'CONTRACTS_BASELINE_TREE');
   git('merge-base', '--is-ancestor', contracts.baseline, 'HEAD');
-  assert.equal(git('diff', '--name-only', contracts.baseline, 'HEAD', '--', 'prisma/migrations'), contractsPath, 'CONTRACTS_PREFIX78_UNCHANGED');
   const schema78 = execFileSync('git', ['show', `${contracts.baseline}:prisma/schema.prisma`], { encoding: 'utf8' }).replaceAll('\r\n', '\n');
   assert.equal(createHash('sha256').update(schema78).digest('hex'), flow.schemaSha256, 'CONTRACTS_BASELINE_SCHEMA78');
 
@@ -406,6 +405,7 @@ export function verifyCommunicationSchema() {
     assert.equal(pinnedName, schemaBinding.migration, `EMAIL_ACTIVATION_${prefix}MIGRATION`);
     assert.equal(pinnedHash, schemaBinding.migrationSha256, `EMAIL_ACTIVATION_${prefix}SQL_HASH`);
   }
+  assert.equal(git('diff', '--name-only', contracts.baseline, 'HEAD', '--', 'prisma/migrations'), contractsPath, 'CONTRACTS_PREFIX78_UNCHANGED');
   return { protocol: 'CONTRACT_SIGNING_SCHEMA79_BINDING', sourceCommit: git('rev-parse', 'HEAD'), sourceTree: git('rev-parse', 'HEAD^{tree}'),
     baseline: contracts.baseline, qualifiedBaseline, migrations: 79, historicalMigrationPrefixUnchanged: 78, additiveMigration: contracts.migration,
     schemaSha256: contracts.schemaSha256, migrationSha256: contracts.migrationSha256, productionContact: false };

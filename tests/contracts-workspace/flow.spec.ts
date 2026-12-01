@@ -30,7 +30,14 @@ async function invite(page: Page) {
   await page.locator('input[name="previewConfirmed"]').check(); await page.locator('input[name="recipientConfirmed"]').check();
   await page.getByRole('button', { name:'Invia per email', exact:true }).click();
   await expect(page.getByText('Email di prova registrata nella casella isolata. Nessun invio reale.', { exact:true })).toBeVisible();
-  return page.getByLabel('Link personale per la firma', { exact:true }).inputValue();
+  const link = await page.getByLabel('Link personale per la firma', { exact:true }).inputValue();
+  // Exercise the UI without replacing the operator's system clipboard.
+  await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true,
+    value: { writeText: async (value: string) => { (window as unknown as { copiedContractLink: string }).copiedContractLink = value; } } }); });
+  await page.getByRole('button', { name:'Copia link per la firma', exact:true }).click();
+  await expect(page.getByText('Link copiato.', { exact:true })).toBeVisible();
+  expect(await page.evaluate(value => (window as unknown as { copiedContractLink: string }).copiedContractLink === value, link)).toBe(true);
+  return link;
 }
 async function identityCode() {
   const row=await db.contractSigningMail.findFirstOrThrow({where:{purpose:'IDENTITY_CODE'},orderBy:{createdAt:'desc'}});

@@ -176,7 +176,8 @@ test('contract and payment classification cannot be selected for technicians or 
     const accounting = await syntheticPerson(db, 'Amministrazione sintetica', 'amministrazione');
     await grantClient(db, admin, { version: 4, clientId: f.client.id, recipientId: accounting.user.id, commandId: randomUUID(), revision: 0,
       fields: [], companies: [], people: [], documents: [{ versionId: receipt.versionId, download: true }], expiresAt: null });
-    assert.deepEqual((await readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, true, readPrivateDocumentBounded)).bytes, bytes);
+    if (classification === 'CONTRACT') await assert.rejects(readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, true, readPrivateDocumentBounded));
+    else assert.deepEqual((await readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, true, readPrivateDocumentBounded)).bytes, bytes);
   }
 });
 test('canonical source, classification and version cannot be relabelled, replaced or deleted through generic writers', options, async () => {
@@ -302,6 +303,6 @@ test('Office contract download retains the financial ceiling despite its generic
   await assert.rejects(previewClientSharing(db, admin.session, input));
   const accounting = await syntheticPerson(db, 'Amministrazione formato Office sintetico', 'amministrazione');
   await grantClient(db, admin, { ...input, commandId: randomUUID(), recipientId: accounting.user.id });
-  assert.deepEqual((await readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, true, readPrivateDocumentBounded)).bytes, officeBytes);
+  await assert.rejects(readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, true, readPrivateDocumentBounded));
   await assert.rejects(readSharedClientDocument(db, accounting.session, f.client.id, receipt.versionId, false, readPrivateDocumentBounded));
 });
