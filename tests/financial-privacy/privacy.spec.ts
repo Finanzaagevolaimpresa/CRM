@@ -103,7 +103,7 @@ for (const [name, width, height, role] of [['desktop', 1280, 900, 'admin'], ['mo
       const fileName = `preview-${contract ? 'contract' : 'ordinary'}-${name}.pdf`;
       const saved = await savePrivateDocumentFile({ file: new File([new Uint8Array(bytes)], fileName, { type: 'application/pdf' }), clientId: f.clientId, fileName });
       const doc = await db.document.create({ data: { ...saved, fileName, mimeType: 'application/pdf', type: 'application/pdf',
-        title: `${contract ? 'Contratto' : 'Documento ordinario'} sintetico anteprima ${name}`, serviceArea: contract ? 'contratti' : 'documenti', clientId: f.clientId, projectId: f.projectId, status: 'verificato', uploadedById: f.userId } });
+        title: `${contract ? 'Contratto' : 'Documento ordinario'} sintetico anteprima ${name}`, serviceArea: contract ? 'contratti' : 'altro', clientId: f.clientId, projectId: f.projectId, status: 'verificato', uploadedById: f.userId } });
       await db.documentVersion.create({ data: { documentId: doc.id, version: 1, storagePath: doc.storagePath, checksum: doc.checksum } });
       await login(page, f.key); await page.goto(`/clients/${f.clientId}#documenti`);
       const link = page.locator(`#documenti a[href="/documents/${doc.id}/view"]`);
