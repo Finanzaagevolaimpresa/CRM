@@ -1,6 +1,6 @@
 {
   "replacement": "glob@14.0.6",
-  "matcher": "minimatch@11.0.5",
+  "matcher": "minimatch@11.0.8",
   "scope": "Canonical ESLint CommonJS consumers; no generic tinyglobby equivalence",
   "consumers": [
     {
