@@ -39,7 +39,7 @@ async function schema(tx: Tx) {
   const rows = await tx.$queryRaw<{ count: number; unfinished: number }[]>`SELECT
     count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL)::integer AS count,
     count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL)::integer AS unfinished FROM "_prisma_migrations"`;
-  assert.equal(rows[0]?.unfinished, 0); assert([77, 78].includes(rows[0]?.count));
+  assert.equal(rows[0]?.unfinished, 0); assert([77, 79].includes(rows[0]?.count));
   return rows[0].count;
 }
 function materialState(ids: Ids, mailboxRevision: number) {

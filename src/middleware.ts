@@ -12,6 +12,9 @@ export async function middleware(request: NextRequest) {
   // Exact public opt-out surface; its own runtime remains default-off and
   // exposes no CRM session, navigation or record. Descendants stay private.
   if (pathname === '/preferenze-email' || pathname === '/preferenze-email/') return NextResponse.next();
+  // Exact recipient surface: no internal CRM session is issued here. The route
+  // independently checks the invitation, recipient, version and simulation gate.
+  if (pathname === '/contract-signing' && (request.method === 'GET' || request.method === 'POST')) return NextResponse.next();
   // This exact Calendar return first commits a resource-free document. Its
   // same-origin POST independently requires the original active pilot session.
   // The general session cookie remains Strict; descendants stay private.

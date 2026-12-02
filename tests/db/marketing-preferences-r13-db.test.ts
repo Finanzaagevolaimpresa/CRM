@@ -50,7 +50,7 @@ test('schema78 carries R13 ledgers without provisioning any policy or epoch', { 
       (SELECT count(*)::INT FROM "MarketingPreferenceEvent") AS events,
       (SELECT count(*)::INT FROM "MarketingPreferenceEpoch") AS epochs
   `);
-  assert.deepEqual(row, { migrations: 78, subjects: 0, events: 0, epochs: 0 });
+  assert.deepEqual(row, { migrations: 79, subjects: 0, events: 0, epochs: 0 });
 });
 
 test('SQL persists an anonymous block atomically and denies replay mutation and direct ledger rewriting', { skip: !enabled }, async () => {

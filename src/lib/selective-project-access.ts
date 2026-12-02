@@ -1,3 +1,4 @@
+import { canReadContractBinary } from './contract-file-access';
 import { currentTechnicalRestriction } from './technical-account-membership';
 import { fieldsForDisclosure } from './technical-confidentiality';
 import { technicalVersionDisclosureAllowed } from './technical-document-disclosure';
@@ -188,6 +189,8 @@ export async function readPreviewSelectiveDocument(db: Db, claimed: AuthSession,
     const selected = state.snapshot.versions.find(row => row.versionId === versionId);
     if (!selected) denied();
     const version = await tx.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
+    const source = await tx.document.findUniqueOrThrow({ where: { id: version.documentId } });
+    if (!await canReadContractBinary(tx, current, source)) denied();
     const bytes = await readBytes(version.storagePath, 25 * 1024 * 1024);
     const { createHash } = await import('node:crypto');
     if (createHash('sha256').update(bytes).digest('hex') !== selected.checksum) denied();
@@ -278,6 +281,8 @@ export async function readSelectiveDocument(db: Db, claimed: AuthSession, projec
     const selected = snapshot.versions.find(row => row.versionId === versionId);
     if (!selected || (download && !selected.download)) denied();
     const version = await tx.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
+    const source = await tx.document.findUniqueOrThrow({ where: { id: version.documentId } });
+    if (!await canReadContractBinary(tx, current, source)) denied();
     const bytes = await readBytes(version.storagePath, 25 * 1024 * 1024);
     const { createHash } = await import('node:crypto');
     if (createHash('sha256').update(bytes).digest('hex') !== selected.checksum) denied();

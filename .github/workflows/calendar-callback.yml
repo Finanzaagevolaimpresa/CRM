@@ -89,7 +89,9 @@ jobs:
           fi
           test -z "$(git status --porcelain --untracked-files=no)"
           git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/callback-evidence/source.txt"
-          test "$(find prisma/migrations -name migration.sql | wc -l)" = 78
+          expected_migrations=79
+          if [ '${{ matrix.phase }}' = before ]; then expected_migrations=78; fi
+          test "$(find prisma/migrations -name migration.sql | wc -l)" = "$expected_migrations"
           psql "${DATABASE_URL%%\?*}" -X -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE fai_crm_test IS 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1'"
       - run: npm ci
       - name: Prepare schema and role fixtures in the isolated database

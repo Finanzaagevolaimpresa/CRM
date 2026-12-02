@@ -1,3 +1,4 @@
+import { canReadContractBinary } from './contract-file-access';
 import type { Document, Prisma, PrismaClient } from '@prisma/client';
 import type { AuthSession } from './auth';
 import { technicalVersionDisclosureAllowed } from './technical-document-disclosure';
@@ -110,6 +111,7 @@ export async function readPersonalAcquiredDocument(db: PrismaClient, claimed: Au
   return withTechnicalAssignmentManagementRead(db, claimed, 'Project', null, async (tx, state) => {
     const identity = await tx.document.findUnique({ where: { id: documentId } });
     if (!identity || !hasPermission(state.current, 'document.download')) return deny();
+    if (!await canReadContractBinary(tx, state.current, identity)) return deny();
     const saved = await selectedTechnicalAcquisition(tx, state.current.userId, identity);
     if (!saved || hasSelectiveClientContext(state.current, identity) || hasSelectiveContext(state.current, identity)
       || (saved.record.receipt.reference.kind === 'TechnicalPractice' && isSelectivePractice(state.current, saved.record.receipt.reference.targetId))

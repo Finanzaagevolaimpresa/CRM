@@ -183,6 +183,9 @@ const relationTargets: Record<string, string> = { leadId: 'Lead', clientId: 'Cli
   dossierId: 'ClientDossier', authorizationId: 'EngagementDossierDeliveryAuthorization' };
 const relation = (model: string, field: string) => metadata(model).fields.find(item => item.kind === 'object'
   && item.relationFromFields?.length === 1 && item.relationFromFields[0] === field)
+  // Evidence repeats the invited OperationalDocument UUID; its file is instead
+  // the explicit artifactDocumentId relation. Do not infer the legacy Document.
+  ?? (model === 'ContractSigningEvidence' && field === 'documentId' ? { type: 'OperationalDocument' } : undefined)
   ?? (relationTargets[field] ? { type: relationTargets[field] } : undefined);
 function admittedRow(actor: Awaited<ReturnType<typeof updateActor>>['actor'], row: Row) {
   const excluded = new Set<string>([...(actor.selectiveClientIds ?? []), ...(actor.selectiveProjectIds ?? []), ...(actor.selectiveLeadIds ?? []),

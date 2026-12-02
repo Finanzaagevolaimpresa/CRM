@@ -1,6 +1,6 @@
 import { getSession } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { readOperationalDocument } from '@/lib/operational-documents';
+import { readOperationalPdfSource } from '@/lib/operational-documents';
 import { canUseOperationalDocuments, documentKindLabels } from '@/lib/operational-document-contract';
 import { renderOperationalPdf, renderOperationalProformaPdf } from '@/lib/operational-document-pdf';
 import { assertTechnicalFileRoute } from '@/lib/technical-server-guards';
@@ -11,7 +11,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!session || !canUseOperationalDocuments(session)) return new Response('Non disponibile', { status: 404 });
   const { id } = await params;
   try {
-    const { row, snapshot, decision } = await readOperationalDocument(prisma, session, id);
+    const { row, snapshot, decision } = await readOperationalPdfSource(prisma, session, id);
     const bytes = row.kind === 'PROFORMA' ? renderOperationalProformaPdf(row)
       : renderOperationalPdf({ title: documentKindLabels[row.kind as keyof typeof documentKindLabels] ?? snapshot.templateTitle,
         content: row.content, reference: row.id, status: decision ? 'Contenuto confermato · firma non attestata' : 'Bozza · da verificare' });

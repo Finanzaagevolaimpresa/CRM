@@ -1,0 +1,94 @@
+name: Contracts workspace
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: contracts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  qualify:
+    name: Contracts ownership, recipient signature and originals
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: synthetic-contracts-ci, POSTGRES_DB: fai_crm_test }
+        ports: ['127.0.0.1:15579:5432']
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fai_crm_test"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    env:
+      DATABASE_URL: postgresql://postgres:synthetic-contracts-ci@127.0.0.1:15579/fai_crm_test?schema=public
+      APP_ENV: test
+      NODE_ENV: development
+      TZ: UTC
+      RUN_DB_TESTS: '1'
+      AI_ORCHESTRATOR_DB_TESTS_CONFIRMED: '1'
+      AI_ORCHESTRATOR_DB_TEST_SENTINEL: FAI_CRM_EPHEMERAL_TEST_ONLY_V1
+      NEXT_TELEMETRY_DISABLED: '1'
+      INTERNAL_SESSION_MODE: registry
+      PRIVILEGED_ACCESS_MODE: enforced
+      PRIVILEGED_STEP_UP_KEY_VERSION: '1'
+      PRIVILEGED_STEP_UP_SECRET: synthetic-contracts-ci-stepup-000000000000
+      AUTH_SECRET: synthetic-contracts-ci-login-000000000000
+      AUTH_COOKIE_NAME: fai_contracts_test
+      APP_ORIGIN: http://127.0.0.1:3084
+      COMMERCIAL_LEAD_INBOX_MODE: enforced
+      LOGIN_THROTTLE_MODE: disabled
+      SECURITY_HEADERS_MODE: report-only
+      CONTRACT_SIGNING_SIMULATION: '1'
+      CONTRACTS_BROWSER_PASSWORD: synthetic-contracts-browser-only-2026
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}', fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - name: Exact candidate, synthetic identity and private test mail
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+          mkdir -p "$RUNNER_TEMP/contracts-evidence/schema" "$RUNNER_TEMP/contracts-private"
+          echo "CONTRACTS_SCHEMA_EVIDENCE=$RUNNER_TEMP/contracts-evidence/schema" >> "$GITHUB_ENV"
+          echo "CONTRACTS_BROWSER_EVIDENCE=$RUNNER_TEMP/contracts-evidence/browser" >> "$GITHUB_ENV"
+          echo "CONTRACTS_BROWSER_FIXTURE_DIR=$RUNNER_TEMP/contracts-private/fixture" >> "$GITHUB_ENV"
+          echo "CONTRACT_SIGNING_TEST_OUTBOX=$RUNNER_TEMP/contracts-private/outbox" >> "$GITHUB_ENV"
+          echo "LOCAL_DOCUMENT_STORAGE_ROOT=$RUNNER_TEMP/contracts-private/documents" >> "$GITHUB_ENV"
+          node scripts/m4/verify-schema.mjs > "$RUNNER_TEMP/contracts-evidence/binding.json"
+          psql "${DATABASE_URL%%\?*}" -X -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE fai_crm_test IS 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1'"
+      - name: Preserve schema78 and qualify atomic schema79
+        run: bash scripts/contracts/qualify-schema.sh
+      - name: Ownership, invitation, revocation, original integrity and mail reconciliation
+        run: |
+          set -euo pipefail
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/contract-workspace-policy.test.ts tests/contracts-workspace/service-db.ts tests/operational-documents/persistence.ts tests/operational-documents/delivery.ts > "$RUNNER_TEMP/contracts-evidence/database.tap"
+          grep -qx '# fail 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
+      - name: Real isolated browser, two owners, Admin and external recipient
+        run: |
+          set -euo pipefail
+          node --import tsx tests/contracts-workspace/provision.ts
+          npx playwright install --with-deps chromium
+          node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3084 > "$RUNNER_TEMP/contracts-private/app.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent --max-time 10 http://127.0.0.1:3084/login > /dev/null; then break; fi
+            kill -0 "$app_pid"
+            sleep 1
+          done
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/contracts-private/browser.json" npx playwright test --config tests/contracts-workspace/playwright.config.ts --reporter=line,json --output "$RUNNER_TEMP/contracts-private/browser-output"
+          node -e 'const fs=require("node:fs"),s=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/contracts-private/browser.json","utf8")).stats;if(s.expected!==3||s.skipped||s.unexpected||s.flaky)process.exit(1);fs.writeFileSync(process.env.RUNNER_TEMP+"/contracts-evidence/browser-result.json",JSON.stringify({synthetic:true,tests:s.expected,failed:0,skipped:0,realMail:false,realSignatures:false,providerContact:false}))'
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/contracts-evidence/source.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contracts-${{ github.event.pull_request.head.sha || github.sha }}
+          # No outbox, bearer links, identity codes, browser traces or app logs.
+          path: ${{ runner.temp }}/contracts-evidence
+          if-no-files-found: error
+          retention-days: 14

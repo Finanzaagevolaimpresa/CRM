@@ -98,10 +98,12 @@ for (const [name, width, height, role] of [['desktop', 1280, 900, 'admin'], ['mo
       await fixturePage.setContent('<!doctype html><html lang="it"><body style="font-family:sans-serif;color:#123466"><h1>Contratto sintetico</h1><p>Anteprima PDF leggibile nel CRM.</p><p>Documento di collaudo: nessun dato reale.</p></body></html>');
       const bytes = await fixturePage.pdf({ width: '600px', height: '360px', printBackground: true, margin: { top: '24px', right: '24px', bottom: '24px', left: '24px' } });
       await fixturePage.close();
-      const fileName = `preview-contract-${name}.pdf`;
+      // Admin previews a contract; Amministrazione retains ordinary PDF access.
+      const contract = role === 'admin';
+      const fileName = `preview-${contract ? 'contract' : 'ordinary'}-${name}.pdf`;
       const saved = await savePrivateDocumentFile({ file: new File([new Uint8Array(bytes)], fileName, { type: 'application/pdf' }), clientId: f.clientId, fileName });
       const doc = await db.document.create({ data: { ...saved, fileName, mimeType: 'application/pdf', type: 'application/pdf',
-        title: `Contratto sintetico anteprima ${name}`, serviceArea: 'contratti', clientId: f.clientId, projectId: f.projectId, status: 'verificato', uploadedById: f.userId } });
+        title: `${contract ? 'Contratto' : 'Documento ordinario'} sintetico anteprima ${name}`, serviceArea: contract ? 'contratti' : 'altro', clientId: f.clientId, projectId: f.projectId, status: 'verificato', uploadedById: f.userId } });
       await db.documentVersion.create({ data: { documentId: doc.id, version: 1, storagePath: doc.storagePath, checksum: doc.checksum } });
       await login(page, f.key); await page.goto(`/clients/${f.clientId}#documenti`);
       const link = page.locator(`#documenti a[href="/documents/${doc.id}/view"]`);
@@ -231,7 +233,8 @@ for (const f of fixture.fixtures.filter(f => !f.denied)) test(`${f.role}: real l
     expect(progressHtml).not.toContain('pagato');
   }
   for (const document of f.docs) {
-    const expected = financial || document.kind === 'ordinary' ? 200 : 403;
+    const contractBinary = ['signed', 'labelled', 'archive'].includes(document.kind);
+    const expected = contractBinary ? (f.role === 'admin' ? 200 : 403) : financial || document.kind === 'ordinary' ? 200 : 403;
     for (const suffix of ['', `?versionId=${document.versionId}`]) {
       const response = await page.request.get(`/documents/${document.id}/download${suffix}`);
       expect(response.status(), `${f.role}/${document.kind}${suffix}`).toBe(expected);
@@ -304,7 +307,9 @@ for (const f of fixture.fixtures.filter(f => f.denied)) test(`${f.key}: individu
   const permitted = (kind: string) => kind === 'ordinary' || (['signed', 'labelled'].includes(kind) && canReadContract) || (kind === 'paid' && canReadPayment);
   for (const doc of f.docs) {
     for (const suffix of ['', `?versionId=${doc.versionId}`]) {
-      expect((await page.request.get(`/documents/${doc.id}/download${suffix}`)).status(), `${f.key}/${doc.kind}${suffix}`).toBe(permitted(doc.kind) ? 200 : 403);
+      const binaryPermitted = permitted(doc.kind) && !['signed', 'labelled', 'archive'].includes(doc.kind);
+      expect((await page.request.get(`/documents/${doc.id}/download${suffix}`)).status(), `${f.key}/${doc.kind}${suffix}`).toBe(binaryPermitted ? 200 : 403);
+      expect((await page.request.get(`/documents/${doc.id}/view${suffix}`)).status(), `${f.key}/inline/${doc.kind}${suffix}`).toBe(binaryPermitted ? 200 : 403);
     }
   }
   for (const path of [`/clients/${f.clientId}`, '/documents', `/search?q=${encodeURIComponent(f.key)}`]) {
@@ -711,7 +716,7 @@ test('open financial session loses contracts, payment bytes and metadata immedia
   await page.goto(`/contracts/${f.contractId}`);
   await expect(page).toHaveURL(new RegExp(`/contracts/${f.contractId}$`));
   const protectedDocs = f.docs.filter(doc => doc.kind !== 'ordinary');
-  for (const doc of protectedDocs) expect((await page.request.get(`/documents/${doc.id}/download`)).status()).toBe(200);
+  for (const doc of protectedDocs) expect((await page.request.get(`/documents/${doc.id}/download`)).status()).toBe(doc.kind === 'paid' ? 200 : 403);
   await db.user.update({ where: { id: f.userId }, data: { role: 'direzione' } });
   try {
     const auditFilter = { actorId: f.userId, event: { in: ['document_download', 'document_view', 'document_sensitive_access'] }, entityId: { in: protectedDocs.map(doc => doc.id) } };

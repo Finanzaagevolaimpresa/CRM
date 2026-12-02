@@ -27,6 +27,7 @@ function canonicalReceipt(value: unknown) {
   assert(value && typeof value === 'object' && !Array.isArray(value));
   const row = value as Record<string, unknown>;
   assert.equal(row.protocol, 'PR140_RELEASE_R05');
+  // This receipt belongs to the pinned PR264 archive, not the candidate ledger.
   assert.equal(row.status, 'CI_SCHEMA78_OPERATIONAL_FLOW_COMPATIBLE_RETURN_PASS');
   assert.equal(row.synthetic, true); assert.equal(row.productionAdmitted, false); assert.equal(row.schema, 78);
   assert.equal(row.candidateCommit, recovery.commit); assert.equal(row.candidateTree, recovery.tree);
@@ -110,7 +111,7 @@ async function stdinJson() {
 async function ledger(db: PrismaClient) {
   const rows = await db.$queryRaw<Array<{ migration_name: string; checksum: string; finished_at: Date; rolled_back_at: Date | null; applied_steps_count: number }>>`
     SELECT migration_name,checksum,finished_at,rolled_back_at,applied_steps_count FROM "_prisma_migrations" ORDER BY migration_name`;
-  assert.equal(rows.length, 78);
+  assert.equal(rows.length, 79);
   for (const row of rows) { hash64(row.checksum); assert(row.finished_at); assert.equal(row.rolled_back_at, null); assert.equal(row.applied_steps_count, 1); }
   return digest(rows);
 }
@@ -247,7 +248,7 @@ function finish(path: string) {
     candidateCommit, candidateTree, candidateImageId: results[0].imageId,
     recoveryCommit: recovery.commit, recoveryTree: recovery.tree, recoveryImageId: recovery.imageId,
     candidateImage: results[0].imageId, returnCommit: recovery.commit, returnImage: recovery.imageId,
-    schema: 78, liveSessionsPreserved: true, ledgerUnchanged: true, databaseNotRestarted: true, documentsPreserved: true,
+    schema: 79, liveSessionsPreserved: true, ledgerUnchanged: true, databaseNotRestarted: true, documentsPreserved: true,
     calendarPilotEnabledThroughout: true, encryptedCredentialsPreserved: true, oauthAttemptsPreserved: true,
     calendarSha256: current.calendarSha256, serviceGatesOff: true, sameAuthSecret: true, sameCookiesVerified: true,
     executedImages: true, documentsUnchanged: true, registryContinuityPreserved: true, existingSessionsPreserved: true,
@@ -264,7 +265,7 @@ function selfTest() {
     candidateImageId: recovery.imageId, imageArchiveSha256: recovery.archiveSha256 };
   canonicalReceipt(good); let count = 1;
   for (const [key, value] of Object.entries({ candidateCommit: '0'.repeat(40), candidateTree: '0'.repeat(40), candidateImageId: 'sha256:' + '0'.repeat(64),
-    imageArchiveSha256: '0'.repeat(64), schema: 77, synthetic: false, productionAdmitted: true, status: 'OTHER' })) {
+    imageArchiveSha256: '0'.repeat(64), schema: 79, synthetic: false, productionAdmitted: true, status: 'OTHER' })) {
     assert.throws(() => canonicalReceipt({ ...good, [key]: value })); count++;
   }
   const previousSecret = process.env.AUTH_SECRET, previousCookie = process.env.AUTH_COOKIE_NAME;

@@ -15,6 +15,7 @@ test('M4 exact schema binding rejects changed prefix, schema, DDL and an extra m
     git('config', 'core.autocrlf', 'false');
     assert.equal(check().status, 0, check().stderr);
     for (const [path, code] of [
+      ['prisma/migrations/20261201160000_contract_signing_workspace/migration.sql', 'CONTRACTS_MIGRATION_HASH'],
       ['prisma/schema.prisma', 'M4_SCHEMA_HASH'],
       ['prisma/migrations/20261101090000_ordinary_email_reconciliation_v1/migration.sql', 'RECOVERY_MIGRATION_HASH'],
       ['prisma/migrations/20261030100000_admin_operational_lifecycle_v1/migration.sql', 'LIFECYCLE_MIGRATION_HASH'],

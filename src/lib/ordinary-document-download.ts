@@ -1,3 +1,4 @@
+import { canReadContractBinary } from './contract-file-access';
 import { technicalVersionDisclosureAllowed } from './technical-document-disclosure';
 import { isTechnicalAccount } from './technical-confidentiality';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -36,6 +37,7 @@ export async function readOrdinaryDocument(db: PrismaClient, claimed: AuthSessio
     if (!hasPermission(session, 'document.download')) throw new DocumentDownloadError(403);
     const document = await tx.document.findFirst({ where: { id, deletedAt: null } });
     if (!document) throw new DocumentDownloadError(404);
+    if (!await canReadContractBinary(tx, session, document)) throw new DocumentDownloadError(403);
     if (!ordinaryDocumentVisibilityAllows(document.visibilityLevel)) throw new DocumentDownloadError(403);
     if (!await canAccessFinancialDocument(tx, session, document)) throw new DocumentDownloadError(403);
     const [client, project, clientService] = await Promise.all([

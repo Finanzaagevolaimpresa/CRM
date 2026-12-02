@@ -12,6 +12,7 @@ import { readOperationalDocumentDelivery } from '@/lib/operational-document-deli
 import { listDriveFolders } from '@/lib/drive-folder-library';
 import { ProformaEmailForm, ProformaArchiveForm } from '@/components/operational-document-delivery-forms';
 import { formatProformaArchiveTime } from '@/lib/operational-document-time';
+import { ContractWorkspacePanel } from '@/components/contract-workspace-panel';
 export const dynamic = 'force-dynamic';
 async function Page({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(); if (!canUseOperationalDocuments(session)) notFound();
@@ -26,13 +27,15 @@ async function Page({ params }: { params: Promise<{ id: string }> }) {
   const kind = documentKindLabels[row.kind as keyof typeof documentKindLabels] ?? 'Documento';
   return <div className="crm-space-y-6"><PageHeader title={kind + ' · ' + snapshot.fields.denominazione} description={decision ? 'Contenuto confermato. Invio, firma ed emissione fiscale conservano i propri stati.' : 'Bozza indipendente dal modello: controlla dati e contenuto prima della conferma.'}/>
     <Link className="font-bold underline" href={row.leadId ? '/document-library/new?lead=' + row.leadId : '/document-library/new?client=' + row.clientId}>Documenti della scheda</Link>
-    <Card title="Stato"><p>{decision ? 'Contenuto confermato' : 'Bozza da verificare'}</p><p>{delivery?.email ? 'Comunicazione: ' + (delivery.email.native?.label ?? 'bozza affidata alla gestione autorizzata della posta; esito da consultare con l’Admin.') : 'Invio al cliente: non eseguito.'}</p>
-      <p>{row.kind === 'PROFORMA' ? 'Documento non fiscale. Emissione fiscale e SdI: non eseguiti.' : 'Firma: non attestata da questa bozza.'}</p>
+    <Card title="Stato"><p>{decision ? 'Contenuto confermato' : 'Bozza da verificare'}</p>
+      {row.kind !== 'CONTRACT' && <p>{delivery?.email ? 'Comunicazione: ' + (delivery.email.native?.label ?? 'bozza affidata alla gestione autorizzata della posta; esito da consultare con l’Admin.') : 'Invio al cliente: non eseguito.'}</p>}
+      <p>{row.kind === 'PROFORMA' ? 'Documento non fiscale. Emissione fiscale e SdI: non eseguiti.' : row.kind === 'CONTRACT' ? 'Inviti, ricevute e firma sono riportati nel percorso della versione qui sotto.' : 'Firma: non attestata da questa bozza.'}</p>
       {snapshot.missing.length > 0 && <p className="font-bold text-amber-800">Campi mancanti: {snapshot.missing.map(field => documentFieldLabels[field]).join(', ')}. Completa una nuova bozza dalla scheda.</p>}
       {!snapshot.termsConfirmed && <p className="font-bold text-amber-800">Condizioni del caso ancora da confermare. Prepara una nuova bozza dopo la verifica.</p>}
     </Card>
     <Card title="Anteprima"><pre className="whitespace-pre-wrap font-sans text-sm leading-7">{row.content}</pre>
-      <Link href={'/document-library/' + row.id + '/pdf'} target="_blank" className="mt-4 inline-block rounded-xl border p-3 font-bold">Apri anteprima PDF</Link></Card>
+      {(row.kind !== 'CONTRACT' || session.role === 'admin') && <Link href={'/document-library/' + row.id + '/pdf'} target="_blank" className="mt-4 inline-block rounded-xl border p-3 font-bold">Apri anteprima PDF</Link>}</Card>
+    {row.kind === 'CONTRACT' && <ContractWorkspacePanel session={session} documentId={row.id} contentHash={row.contentHash} content={row.content} confirmed={Boolean(decision)} email={snapshot.fields.email} signerName={snapshot.fields.firmatario}/>}
     <Card title="Dati e fonti"><dl className="grid gap-3 md:grid-cols-2">{documentFields.map(field => <div key={field}><dt className="font-bold">{documentFieldLabels[field]}</dt><dd>{snapshot.fields[field] || 'Mancante'}</dd><dd className="text-sm text-slate-500">{snapshot.sources[field]}</dd></div>)}</dl></Card>
     {!decision && !snapshot.missing.length && snapshot.termsConfirmed && <Card title="Conferma documento"><OperationalDocumentDecisionForm key={row.id + ':confirm'} documentId={row.id} contentHash={row.contentHash} commandId={randomUUID()}/></Card>}
     {decision && row.kind === 'CONTRACT' && <Card title="Prepara proforma">{proformaTemplates.length ? <OperationalDocumentDecisionForm key={row.id + ':proforma'} documentId={row.id} contentHash={row.contentHash} commandId={randomUUID()} proforma templates={proformaTemplates.map(template => ({ id: template.publishedCommandId!, title: template.title + ' · v' + template.revision }))}/>

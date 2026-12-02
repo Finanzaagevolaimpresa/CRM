@@ -7,7 +7,7 @@ import type { UpdateCredentials } from '../../src/lib/record-updates';
 import { PrivilegedAdmissionRequired, privilegedStepUpCookieName } from '../../src/lib/privileged-access';
 import { OperationalArchiveTimeError, resolveProformaArchiveTime } from '../../src/lib/operational-document-time';
 import { recordOperationalProformaArchive } from '../../src/lib/operational-document-delivery';
-import { readOperationalDocument } from '../../src/lib/operational-documents';
+import { readOperationalPdfSource } from '../../src/lib/operational-documents';
 import { canUseOperationalDocuments, documentKindLabels } from '../../src/lib/operational-document-contract';
 import { renderOperationalPdf, renderOperationalProformaPdf } from '../../src/lib/operational-document-pdf';
 import { technicalActionBoundary } from '../technical-action-boundary';
@@ -41,10 +41,10 @@ export function actualArchiveAction(db: PrismaClient, session: AuthSession, proo
   assert(exports.recordProformaArchiveAction); return exports.recordProformaArchiveAction;
 }
 
-/** Unchanged PDF route; DB admission/rendering are real, with a supplied cookie session. */
+/** Actual PDF route; DB admission/rendering are real, with a supplied cookie session. */
 export function actualDocumentPdfRoute(db: PrismaClient, session: AuthSession) {
   const dependencies = { prisma: db, getSession: async () => session, assertTechnicalFileRoute: async () => undefined,
-    canUseOperationalDocuments, readOperationalDocument, documentKindLabels, renderOperationalPdf, renderOperationalProformaPdf };
+    canUseOperationalDocuments, readOperationalPdfSource, documentKindLabels, renderOperationalPdf, renderOperationalProformaPdf };
   const exports: { GET?: (request: Request, context: { params: Promise<{ id: string }> }) => Promise<Response> } = {};
   new Function('exports', ...Object.keys(dependencies), pdfRoute)(exports, ...Object.values(dependencies));
   assert(exports.GET); return (id: string) => exports.GET!(new Request('http://localhost/document-library/' + id + '/pdf'), { params: Promise.resolve({ id }) });

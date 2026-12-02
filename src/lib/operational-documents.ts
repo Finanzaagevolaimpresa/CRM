@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient, type OperationalDocument } from '@prisma/client';
 import { z } from 'zod';
 import type { AuthSession } from './auth';
 import { canViewClient, canViewLead, canViewProject } from './access-control';
@@ -14,6 +14,8 @@ import { addDocumentCandidate, canUseOperationalDocuments, catalogAmounts, docum
   storedDocumentSnapshot, templateCommand, validateDocumentAmounts, type DocumentContextInput, type DocumentTemplate,
   templateTokens, type DocumentCandidates, type DraftDocumentCommand } from './operational-document-contract';
 import { proformaGenerationDeliveryNotice, renderOperationalPdf, renderOperationalProformaPdf } from './operational-document-pdf';
+import { registerContractWorkspace } from './contract-workspace-registration';
+import { canExportContract } from './contract-workspace-policy';
 
 type Tx = Prisma.TransactionClient;
 type Authority = Awaited<ReturnType<typeof updateActor>>;
@@ -92,7 +94,7 @@ export async function saveOperationalTemplate(db: PrismaClient, claimed: AuthSes
     await auth.finish(); return { id: input.templateId, replay: false };
   });
 }
-async function context(tx: Tx, auth: Authority, raw: DocumentContextInput) {
+async function context(tx: Tx, auth: Pick<Authority, 'actor'>, raw: DocumentContextInput) {
   const input = documentContextInput.parse(raw);
   let lead = null;
   if (input.leadId) {
@@ -208,15 +210,26 @@ export async function createOperationalDocument(db: PrismaClient, claimed: AuthS
       leadId: setup.lead?.id ?? null, clientId: setup.client?.id ?? null, contractId: input.contractId ?? null,
       templateCommandId: input.templateCommandId, kind: setup.template.kind, sourceHash: setup.sourceHash, contentHash, requestHash: hash(input),
       snapshot: plain(snapshot), content } });
+    if (setup.template.kind === 'CONTRACT' && ['admin', 'commerciale'].includes(auth.actor.role)) {
+      let ownerId = auth.actor.role === 'commerciale' ? auth.actor.id
+        : setup.client?.salesOwnerId ?? setup.lead?.assignedToId ?? auth.actor.id;
+      const owner = await tx.user.findUnique({ where: { id: ownerId } });
+      if (!owner?.active || owner.deletedAt || !['admin', 'commerciale'].includes(owner.role)) ownerId = auth.actor.id;
+      await registerContractWorkspace(tx, input.commandId, ownerId);
+    }
     await tx.auditLog.create({ data: { actorId: auth.actor.id, entityType: 'OperationalDocument', entityId: input.commandId,
       event: 'operational_document_created', after: { contentHash, sourceHash: setup.sourceHash, kind: setup.template.kind } } });
     await auth.finish(); return { id: input.commandId, replay: false };
   });
 }
-async function readableDocument(tx: Tx, auth: Authority, id: string) {
+async function readableDocument(tx: Tx, auth: Pick<Authority, 'actor'>, id: string, loaded?: OperationalDocument) {
   z.string().uuid().parse(id);
-  const row = await tx.operationalDocument.findUnique({ where: { id } });
+  const row = loaded ?? await tx.operationalDocument.findUnique({ where: { id } });
   if (!row || !row.leadId && !row.clientId) deny();
+  if (row.kind === 'CONTRACT' && auth.actor.role === 'commerciale') {
+    const revision = await tx.contractWorkspaceRevision.findUnique({ where: { documentId: id }, include: { workspace: true } });
+    if ((revision?.workspace.ownerId ?? row.actorId) !== auth.actor.id) deny();
+  }
   const current = await context(tx, auth, row.leadId ? { leadId: row.leadId } : { clientId: row.clientId! });
   // Native conversion records both directions in one transaction. A document
   // made before conversion keeps its original, immutable context; only the
@@ -245,10 +258,44 @@ export async function readOperationalDocument(db: PrismaClient, claimed: AuthSes
   return withSerializableTransaction(db, async tx => {
     const auth = await authority(tx, claimed), { row, snapshot, clientId } = await readableDocument(tx, auth, id);
     const decision = await tx.operationalDocumentDecision.findUnique({ where: { documentId: row.id } });
-    const proformas = await tx.operationalDocument.findMany({ where: { sourceDocumentId: row.id }, select: { id: true, dueDate: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
+    const proformas = await tx.operationalDocument.findMany({ where: { sourceDocumentId: row.id, kind: 'PROFORMA' }, select: { id: true, dueDate: true, createdAt: true }, orderBy: { createdAt: 'asc' } });
     const authors = await tx.user.findMany({ where: { id: { in: [row.actorId, ...(decision ? [decision.actorId] : [])] } }, select: { id: true, name: true } });
     await auth.finish(); return { row, snapshot, clientId, decision, proformas, authors };
   });
+}
+/** Used only by the recipient grant service, after its invitation checks and
+ * authoritative owner lock. It does not create an internal session. */
+export async function admitContractOwnerSnapshot(tx: Tx, actor: Authority['actor'], id: string) {
+  if (!canUseOperationalDocuments(actor)) deny();
+  return readableDocument(tx, { actor }, id);
+}
+export async function readOperationalPdfSource(db: PrismaClient, claimed: AuthSession, id: string) {
+  return withSerializableTransaction(db, async tx => {
+    const auth = await authority(tx, claimed), data = await readableDocument(tx, auth, id);
+    if (data.row.kind === 'CONTRACT' && !canExportContract(auth.actor)) deny();
+    const decision = await tx.operationalDocumentDecision.findUnique({ where: { documentId: id } });
+    await auth.finish(); return { ...data, decision };
+  });
+}
+export async function listOwnedOperationalContracts(db: PrismaClient, claimed: AuthSession) {
+  return withSerializableTransaction(db, async tx => {
+    const auth = await authority(tx, claimed);
+    const rows = await tx.operationalDocument.findMany({ where: { kind: 'CONTRACT',
+      ...(auth.actor.role === 'commerciale' ? { OR: [
+        { signingRevision: { workspace: { ownerId: auth.actor.id } } },
+        { signingRevision: null, actorId: auth.actor.id },
+      ] } : {}) }, include: { signingRevision: { include: { workspace: true } } }, orderBy: { createdAt: 'desc' } });
+    const visible = [];
+    for (const row of rows) {
+      try {
+        const revision = row.signingRevision;
+        if (revision && revision.workspace.currentDocumentId !== row.id) continue;
+        const data = await readableDocument(tx, auth, row.id, row);
+        visible.push({ id: row.id, title: data.snapshot.fields.denominazione, createdAt: row.createdAt, revision: revision?.revision ?? 1 });
+      } catch (error) { if (!(error instanceof OperationalDocumentError && error.code === 'DENIED')) throw error; }
+    }
+    await auth.finish(); return visible;
+  }, { timeout: 30_000 });
 }
 export async function confirmOperationalDocument(db: PrismaClient, claimed: AuthSession, raw: unknown) {
   const input = documentDecisionCommand.parse(raw);

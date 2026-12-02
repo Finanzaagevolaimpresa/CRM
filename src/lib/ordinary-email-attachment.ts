@@ -6,6 +6,7 @@ import { loadOrdinaryReplyCandidateContext } from './approved-communications';
 import { canReadOrdinaryAttachments, loadAdmittedOrdinaryMime } from './ordinary-email-inbound-reader';
 import { decodeStoredOrdinaryAttachment } from './ordinary-email-inbound-mime';
 import { sanitizeFileName, type readPrivateDocumentBounded } from './storage';
+import { canReadContractAttachment } from './contract-file-access';
 
 const requestSchema = z.object({ replyId: z.string().uuid(), ordinal: z.number().int().min(0).max(31),
   payloadHash: z.string().regex(/^[a-f0-9]{64}$/), attachmentHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
@@ -29,6 +30,7 @@ export async function readStoredOrdinaryAttachment(db: Pick<PrismaClient, '$tran
       const { payload, payloadHash } = await loadAdmittedOrdinaryMime(tx, reply);
       if (payloadHash !== request.payloadHash) throw new OrdinaryAttachmentUnavailable();
       const decoded = await decodeStoredOrdinaryAttachment(payload, request.ordinal, request.attachmentHash);
+      if (!await canReadContractAttachment(tx, parent.current, { fileName: decoded.manifest.filename, sha256: decoded.manifest.sha256 })) throw new OrdinaryAttachmentUnavailable();
       await tx.auditLog.create({ data: { actorId: parent.current.userId, entityType: 'CommunicationReply', entityId: reply.id,
         event: 'ordinary_email_attachment_download', after: { action: 'download',
           replyId: `inbound_reply_uuid_${reply.id.replaceAll('-', '')}`, evidenceHash: payloadHash,

@@ -6,6 +6,7 @@ import { ApprovedCommunicationError, communicationContextSchema } from './approv
 import { loadCommunicationFileContext } from './approved-communications';
 import { communicationFileWhere } from './communication-contexts';
 import { canReadCommunicationFile, communicationFileContextMaxBytes, communicationFileContextMaxCount, communicationFileMaxBytes } from './communication-file-policy';
+import { canReadContractAttachment } from './contract-file-access';
 import { readPrivateDocumentBounded, sanitizeFileName, savePrivateCommunicationFile } from './storage';
 import { recordCommunicationFileCommand, communicationFileCommandHash, communicationFileDerivedCommand } from './communication-file-journal';
 
@@ -67,6 +68,7 @@ export async function readCommunicationFile(db: Db, claimed: AuthSession, raw: u
     await tx.$queryRaw`SELECT "id" FROM "CommunicationContextFile" WHERE "id"=${input.id}::uuid FOR SHARE`;
     const file = await tx.communicationContextFile.findFirst({ where: { id: input.id, revokedAt: null, ...communicationFileWhere(input.context) } });
     if (!file || file.sha256 !== input.sha256 || !canReadCommunicationFile(a.current,file.classification)) deny();
+    if (!await canReadContractAttachment(tx, a.current, file)) deny();
     const bytes = await readPrivateDocumentBounded(file.storagePath,communicationFileMaxBytes);
     if (bytes.length !== file.sizeBytes || hash(bytes) !== file.sha256) deny();
     await a.check();

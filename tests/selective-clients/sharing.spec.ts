@@ -193,7 +193,7 @@ test('exact document-only native selection, inline bytes, direct URL denial and 
   await ac.close(); await rc.close();
 });
 
-test('financial selected version download is personal and stops immediately after the recipient role changes', async ({ browser }) => {
+test('contract version remains Admin-only despite a selective grant and after a recipient role change', async ({ browser }) => {
   const row = f.rows[4], document = row.documents[2], ac = await browser.newContext(), rc = await browser.newContext();
   const admin = await ac.newPage(), reader = await rc.newPage();
   await login(admin, f.adminEmail, true); await login(reader, row.readerEmail);
@@ -201,8 +201,9 @@ test('financial selected version download is personal and stops immediately afte
   await admin.getByRole('button', { name: 'Conferma accesso selettivo', exact: true }).click();
   await expect.poll(() => db.selectiveClientGrant.count({ where: { clientId: row.clientId } })).toBe(1);
   const url = `/shared-clients/${row.clientId}/documents/${document.versionId}?download=1`;
-  const downloaded = await rc.request.get(url); expect(downloaded.status()).toBe(200);
-  expect(await downloaded.text()).toBe(document.content); expect(downloaded.headers()['content-disposition']).toMatch(/^attachment;/);
+  expect((await rc.request.get(url)).status()).toBe(404);
+  const downloaded = await ac.request.get(`/documents/${document.id}/download?versionId=${document.versionId}`);
+  expect(downloaded.status()).toBe(200); expect(await downloaded.text()).toBe(document.content);
   await db.user.update({ where: { id: row.readerId }, data: { role: 'direzione' } });
   expect((await rc.request.get(url)).status()).toBe(404);
   await reader.goto('/shared-clients/' + row.clientId); await expect(reader.getByText('Selezione non disponibile', { exact: true })).toBeVisible();

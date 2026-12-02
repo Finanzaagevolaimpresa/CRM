@@ -56,6 +56,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version-file: .nvmrc, cache: npm }
       - run: npm ci
+      - run: npm run prisma:generate
       - name: Bind exact candidate and synthetic target
         shell: bash
         run: |
