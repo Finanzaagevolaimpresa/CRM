@@ -65,7 +65,7 @@ jobs:
       - name: Ownership, invitation, revocation, original integrity and mail reconciliation
         run: |
           set -euo pipefail
-          node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/contract-workspace-policy.test.ts tests/contracts-workspace/service-db.ts tests/operational-documents/persistence.ts tests/operational-documents/delivery.ts > "$RUNNER_TEMP/contracts-evidence/database.tap"
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/contract-activation-protocol.test.ts tests/contract-workspace-policy.test.ts tests/contracts-workspace/service-db.ts tests/operational-documents/persistence.ts tests/operational-documents/delivery.ts > "$RUNNER_TEMP/contracts-evidence/database.tap"
           grep -qx '# fail 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
       - name: Real isolated browser, two owners, Admin and external recipient
