@@ -71,6 +71,15 @@ test('two independent owners, admin all; no cross-list, read, edit, invite or PD
   assert.equal(p.mails.length, 0);
 });
 
+test('unsupported invitation expiration is denied before persistence or test mail dispatch', async () => {
+  const f = await fixture(), p = provider(); await f.confirm();
+  const before = await db.contractSigningInvitation.count();
+  for (const expiresInDays of [2, 8, 29])
+    await assert.rejects(inviteContractSigner(db, f.owner.session, f.invite({ expiresInDays }), p.runtime));
+  assert.equal(await db.contractSigningInvitation.count(), before);
+  assert.equal(p.mails.length, 0);
+});
+
 test('preview, test email, verified recipient, simulated signature, archive, single consumption and immutable original', async () => {
   const f = await fixture(), p = provider(), command = f.invite();
   await assert.rejects(inviteContractSigner(db, f.owner.session, command, p.runtime));
