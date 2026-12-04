@@ -23,13 +23,14 @@ function failure(error: unknown) {
   if (error instanceof DriveFolderError) {
     if (error.code === 'CONTENT_REVIEW_REQUIRED') return 'Sono selezionati tecnici: verifica cartella, sottocartelle, titolo e nome cliente. Pagamenti, contratti firmati e note riservate non possono essere esposti.';
     if (error.code === 'DUPLICATE') return 'Questa cartella ha già un riferimento CRM, anche se disabilitato. Cercalo nella gestione e modifica quello esistente.';
+    if (error.code === 'PRACTICE_ALREADY_LINKED') return 'Questa pratica ha già una cartella attiva. Verifica e disabilita il precedente collegamento prima di sostituirlo.';
     if (error.code === 'CLIENT_UNAVAILABLE') return 'Il cliente non è disponibile o è sospeso. Verifica la scheda cliente; nessuna cartella è stata creata.';
     if (error.code === 'RECIPIENT_UNAVAILABLE') return 'Seleziona almeno una persona disponibile per l’attivazione. Abilita «Aprire Fascicoli Drive» nella sua scheda account prima di selezionarla; elimina eventuali destinatari non più disponibili.';
     if (error.code === 'STALE') return 'Riferimento, cliente o destinatari cambiati. Riapri la scheda corrente. Per sostituire link o cliente salva prima una bozza privata.';
   }
   return 'Operazione non confermata. Le scelte sono conservate: verifica l’esito prima di un nuovo tentativo.';
 }
-function refresh() { revalidatePath('/drive-folders', 'layout'); revalidatePath('/clients', 'layout'); revalidatePath('/shared-clients', 'layout'); }
+function refresh() { revalidatePath('/drive-folders', 'layout'); revalidatePath('/clients', 'layout'); revalidatePath('/shared-clients', 'layout'); revalidatePath('/technical-office', 'layout'); revalidatePath('/technical-work', 'layout'); }
 export async function previewDriveFolderAction(command: unknown) {
   await assertTechnicalServerAction('drive-folder-actions:previewDriveFolderAction');
   const session = await requireSession();

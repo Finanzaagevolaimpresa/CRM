@@ -1,5 +1,6 @@
 import { withTechnicalPage } from '@/lib/technical-surface-guards';
 import { SharedOperationalPanel } from '@/components/shared-operational-panel';
+import { PracticeDriveFolders } from '@/components/practice-drive-folders';
 import { canPreviewSelectedDocument } from '@/lib/selected-document-formats';
 import { randomUUID } from 'node:crypto';
 import { notFound } from 'next/navigation';
@@ -37,6 +38,7 @@ const dateFields = new Set(['dueDate', 'submittedAt', 'nextClientUpdateAt']);
       id: target.data.targetId }} actorId={session.userId} />
     {data.actions.includes('upload_document') && <SecondaryLink href={technicalUploadPath(target.data)}>Deposita un documento per l’Admin</SecondaryLink>}
     {data.actions.includes('request_admin') && <SecondaryLink href={`/admin-requests/new?kind=${target.data.kind}&id=${encodeURIComponent(target.data.targetId)}`}>Richiedi documento o integrazione all’Admin</SecondaryLink>}
+    {target.data.kind === 'TechnicalPractice' && <PracticeDriveFolders session={session} practiceId={target.data.targetId}/>}
     <Card title="Informazioni disponibili"><dl className="grid min-w-0 gap-4 sm:grid-cols-2">{data.fields.map(field => <div key={field.key} className="min-w-0">
       <dt className="font-semibold">{field.label}</dt><dd className="whitespace-pre-wrap break-words">{field.value && dateFields.has(field.key) ? operationalRomeTime(field.value) : field.value ?? '—'}</dd></div>)}</dl></Card>
     <Card title="Documenti tecnici assegnati">{!data.documents.length ? <p>Nessuna versione documentale assegnata.</p>

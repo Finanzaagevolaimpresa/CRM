@@ -6,7 +6,8 @@ import { syntheticAuthority, syntheticPerson } from './selective-sharing/fixture
 import { assertAiOrchestratorEphemeralDatabaseIdentity } from './db/ai-orchestrator-db-test-guard';
 import { createPrivilegedStepUpToken } from '../src/lib/privileged-step-up-token';
 import { previewDriveFolder, confirmDriveFolder, settleDriveFolder, readDriveFolder, listDriveFolders, driveFolderSetup } from '../src/lib/drive-folder-library';
-import { driveFolderModel, type DriveFolderCommand, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
+import { driveFolderModel, drivePracticeFolderModel, type DriveFolderCommand, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
+import { assignTechnical, revokeTechnical } from './technical-assignments/fixtures';
 import { readClientSharing } from '../src/lib/selective-client-access';
 import { listDriveVideos } from '../src/lib/drive-video-library';
 import { revokeAllInternalSessions } from '../src/lib/internal-session-registry';
@@ -18,16 +19,18 @@ const key = { version: Number(process.env.PRIVILEGED_STEP_UP_KEY_VERSION), secre
 before(async () => { if (enabled) { await assertAiOrchestratorEphemeralDatabaseIdentity(db); admin = await syntheticAuthority(db); } });
 after(async () => db.$disconnect());
 const proof = () => ({ key, sessionToken: admin.token, stepUpToken: createPrivilegedStepUpToken({ key, role: 'admin', userId: admin.user.id, sessionToken: admin.token }) });
-async function fixture(role: RoleCode = 'commerciale') {
+async function fixture(role: RoleCode = 'commerciale', practiceScoped = false) {
   const reader = await syntheticPerson(db, 'Synthetic folder reader', role);
   if (role !== 'admin') await db.userPermissionOverride.create({ data: { userId: reader.user.id, permission: 'drive_folders.read', allowed: true } });
   const client = await db.client.create({ data: { type: 'societa', displayName: 'Synthetic folder client ' + randomUUID() } });
+  const practice = practiceScoped ? await db.technicalPractice.create({ data: { clientId: client.id, title: 'Synthetic exact practice',
+    practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: reader.user.id, createdById: admin.user.id } }) : null;
   const id = randomUUID(), details: DriveFolderDetails = { url: 'https://drive.google.com/drive/folders/synthetic_' + id.replaceAll('-', ''),
-    title: 'Synthetic client folder', clientId: client.id, people: [reader.user.id], technicalContentReviewed: true, expiresAt: null };
+    title: 'Synthetic client folder', clientId: client.id, ...(practice ? { practiceId: practice.id } : {}), people: [reader.user.id], technicalContentReviewed: true, expiresAt: null };
   const input: DriveFolderCommand = { protocol: 'DRIVE_FOLDER_REFERENCE_V1', commandId: randomUUID(), folderId: id, expectedVersion: 0, operation: 'SAVE_DRAFT', details };
   const preview = await previewDriveFolder(db, admin.session, input);
   await confirmDriveFolder(db, admin.session, input, preview.digest, proof());
-  return { reader, client, id, details, input, token: preview.digest };
+  return { reader, client, practice, id, details, input, token: preview.digest };
 }
 async function transition(f: Awaited<ReturnType<typeof fixture>>, operation: DriveFolderCommand['operation'], changes: Partial<DriveFolderDetails> = {}) {
   const setup = await driveFolderSetup(db, admin.session, f.id);
@@ -214,4 +217,123 @@ test('concurrent activations from the same version produce only one committed tr
   const results = await Promise.allSettled([confirmDriveFolder(db, admin.session, first, previews[0].digest, proof()), confirmDriveFolder(db, admin.session, second, previews[1].digest, proof())]);
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal((await driveFolderSetup(db, admin.session, f.id)).current!.revision, 2);
+});
+
+test('exact practice binding isolates two practices of one client even with the same named audience', options, async () => {
+  const f = await fixture('consulente', true), other = await syntheticPerson(db, 'Synthetic second technician', 'backoffice');
+  await db.userPermissionOverride.create({ data: { userId: other.user.id, permission: 'drive_folders.read', allowed: true } });
+  const sibling = await db.technicalPractice.create({ data: { clientId: f.client.id, title: f.practice!.title,
+    practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: other.user.id, createdById: admin.user.id } });
+  await transition(f, 'ACTIVATE', { people: [f.reader.user.id, other.user.id] });
+  const context = { kind: 'PRACTICE' as const, id: f.practice!.id };
+  assert.equal((await readDriveFolder(db, f.reader.session, f.id, false, context)).practiceId, f.practice!.id);
+  await assert.rejects(readDriveFolder(db, other.session, f.id));
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id, false, { ...context, id: sibling.id }));
+  assert.equal((await listDriveFolders(db, other.session, { query: f.details.title })).some(row => row.id === f.id), false);
+  assert.deepEqual(await listDriveFolders(db, other.session, { context: { ...context, id: sibling.id } }), []);
+  assert.equal((await listDriveFolders(db, admin.session, { manage: true, context })).length, 1);
+});
+
+test('contextual client open requires current client permission; Admin can open the active verified association', options, async () => {
+  const f = await fixture('consulente', true); await transition(f, 'ACTIVATE');
+  const context = { kind: 'CLIENT' as const, id: f.client.id };
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id, false, context));
+  assert.equal((await readDriveFolder(db, admin.session, f.id, true, context)).id, f.id);
+  await assert.rejects(readDriveFolder(db, { ...f.reader.session, role: 'admin' }, f.id, true, context));
+  await transition(f, 'DISABLE');
+  await assert.rejects(readDriveFolder(db, admin.session, f.id, true, context));
+});
+
+test('practice reassignment and return never resurrect the old context; confirmation rebinds explicitly', options, async () => {
+  const f = await fixture('consulente', true), other = await syntheticPerson(db, 'Synthetic reassignment', 'backoffice');
+  await transition(f, 'ACTIVATE');
+  await db.technicalPractice.update({ where: { id: f.practice!.id }, data: { technicalOwnerId: other.user.id } });
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
+  await db.technicalPractice.update({ where: { id: f.practice!.id }, data: { technicalOwnerId: f.reader.user.id } });
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
+  assert.equal((await listDriveFolders(db, admin.session, { manage: true, context: { kind: 'PRACTICE', id: f.practice!.id } }))[0].practiceCurrent, false);
+  await transition(f, 'ACTIVATE');
+  assert.equal((await readDriveFolder(db, f.reader.session, f.id)).id, f.id);
+});
+
+test('scoped journals preserve legacy hashes and are invisible to the pre-feature reader on rollback', options, async () => {
+  const legacy = await fixture(), before = await db.adminRecordRevision.findMany({ where: { model: driveFolderModel } });
+  const f = await fixture('consulente', true); await transition(f, 'ACTIVATE');
+  assert.deepEqual(await db.adminRecordRevision.findMany({ where: { model: driveFolderModel } }), before);
+  assert.equal(await db.adminRecordRevision.count({ where: { model: driveFolderModel, recordId: f.id } }), 0);
+  assert.equal(await db.adminRecordRevision.count({ where: { model: drivePracticeFolderModel, recordId: f.id } }), 2);
+  await assert.rejects(transition(legacy, 'SAVE_DRAFT', { practiceId: f.practice!.id }));
+  await assert.rejects(transition(f, 'SAVE_DRAFT', { practiceId: undefined }));
+  assert.equal((await settleDriveFolder(db, admin.session, f.input, f.token)).confirmed, true);
+  assert.equal((await confirmDriveFolder(db, admin.session, f.input, f.token, proof())).confirmed, true);
+});
+
+test('mismatched client and changing practice need explicit draft and cannot pass an old preview', options, async () => {
+  const f = await fixture('consulente', true), other = await fixture('consulente', true);
+  await assert.rejects(transition(f, 'SAVE_DRAFT', { practiceId: other.practice!.id }));
+  const input: DriveFolderCommand = { ...f.input, commandId: randomUUID(), expectedVersion: 1, operation: 'ACTIVATE', details: f.details };
+  const p = await previewDriveFolder(db, admin.session, input);
+  await db.technicalPractice.update({ where: { id: f.practice!.id }, data: { technicalOwnerId: null } });
+  await assert.rejects(confirmDriveFolder(db, admin.session, input, p.digest, proof()));
+  await db.technicalPractice.update({ where: { id: f.practice!.id }, data: { deletedAt: new Date() } });
+  await transition(f, 'DISABLE');
+  await assert.rejects(transition(f, 'ACTIVATE'));
+});
+
+test('named technical recipients require confidentiality review on a scoped folder too', options, async () => {
+  const f = await fixture('consulente', true);
+  await assert.rejects(transition(f, 'ACTIVATE', { technicalContentReviewed: false }), /CONTENT_REVIEW_REQUIRED/);
+  await transition(f, 'ACTIVATE');
+  await db.user.update({ where: { id: f.reader.user.id }, data: { active: false } });
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
+});
+
+test('personal technical assignments admit two recipients independently and revocation closes direct and contextual access', options, async () => {
+  await db.$executeRaw`INSERT INTO "TechnicalAssignmentAuthority"(id,"userId",revision,enabled) VALUES('technical-assignment',${admin.user.id},1,true)`;
+  const f = await fixture('consulente', true), other = await syntheticPerson(db, 'Synthetic personal technician B', 'consulente');
+  await db.userPermissionOverride.create({ data: { userId: other.user.id, permission: 'drive_folders.read', allowed: true } });
+  const target = { kind: 'TechnicalPractice' as const, targetId: f.practice!.id }, context = { kind: 'PRACTICE' as const, id: f.practice!.id };
+  await assignTechnical(db, admin, target, f.reader);
+  await assignTechnical(db, admin, target, other);
+  await transition(f, 'ACTIVATE', { people: [f.reader.user.id, other.user.id] });
+  for (const person of [f.reader, other]) {
+    assert.equal((await readDriveFolder(db, person.session, f.id, false, context)).id, f.id);
+    assert.equal((await listDriveFolders(db, person.session, { context }))[0].id, f.id);
+  }
+  await revokeTechnical(db, admin, target, f.reader);
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
+  assert.deepEqual(await listDriveFolders(db, f.reader.session, { context }), []);
+  assert.equal((await readDriveFolder(db, other.session, f.id)).id, f.id);
+  await assert.rejects(readDriveFolder(db, other.session, f.id, false, { kind: 'CLIENT', id: f.client.id }));
+});
+
+test('personal assignment expiry closes an otherwise active folder without changing the Drive grant', options, async () => {
+  const f = await fixture('consulente', true), target = { kind: 'TechnicalPractice' as const, targetId: f.practice!.id };
+  await assignTechnical(db, admin, target, f.reader, { expiresAt: new Date(Date.now() + 4000).toISOString() });
+  await transition(f, 'ACTIVATE');
+  assert.equal((await readDriveFolder(db, f.reader.session, f.id)).id, f.id);
+  await new Promise(resolve => setTimeout(resolve, 4100));
+  await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
+  assert.equal((await driveFolderSetup(db, admin.session, f.id)).current!.state, 'ACTIVE');
+});
+
+test('one practice has one active canonical folder; concurrent replacements cannot introduce ambiguity', options, async () => {
+  const f = await fixture('consulente', true); await transition(f, 'ACTIVATE');
+  const alternate = { ...f.input, commandId: randomUUID(), folderId: randomUUID(), expectedVersion: 0,
+    details: { ...f.details, url: f.details.url + '_alternate' } };
+  const p = await previewDriveFolder(db, admin.session, alternate);
+  await confirmDriveFolder(db, admin.session, alternate, p.digest, proof());
+  const activation = { ...alternate, commandId: randomUUID(), expectedVersion: 1, operation: 'ACTIVATE' as const };
+  await assert.rejects(previewDriveFolder(db, admin.session, activation), /PRACTICE_ALREADY_LINKED/);
+  await transition(f, 'DISABLE');
+  const p2 = await previewDriveFolder(db, admin.session, activation);
+  const restore = { ...f.input, commandId: randomUUID(), expectedVersion: 3, operation: 'ACTIVATE' as const };
+  const p3 = await previewDriveFolder(db, admin.session, restore);
+  const results = await Promise.allSettled([confirmDriveFolder(db, admin.session, activation, p2.digest, proof()),
+    confirmDriveFolder(db, admin.session, restore, p3.digest, proof())]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const rows = await listDriveFolders(db, f.reader.session, { context: { kind: 'PRACTICE', id: f.practice!.id } });
+  assert.equal(rows.length, 1);
+  const loser = rows[0].id === alternate.folderId ? restore : activation;
+  await assert.rejects(previewDriveFolder(db, admin.session, { ...loser, commandId: randomUUID() }), /PRACTICE_ALREADY_LINKED/);
 });

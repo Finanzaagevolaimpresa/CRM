@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 export const driveFolderModel = 'DriveFolderReference';
+// Old applications ignore practice-scoped entries on rollback. Their journal
+// and the existing client references keep their original hashes and semantics.
+export const drivePracticeFolderModel = 'DrivePracticeFolderReference';
+export const driveFolderModels = [driveFolderModel, drivePracticeFolderModel];
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const opaqueId = /^[A-Za-z0-9_-]{10,200}$/;
 /** A folder reference only. Never fetch a URL, follow redirects or read files. */
@@ -24,6 +28,7 @@ const link = z.string().trim().max(2048).transform((value, ctx) => {
 });
 export const driveFolderDetails = z.object({
   clientId: id, title: z.string().trim().min(1).max(160), url: link,
+  practiceId: id.optional(),
   people: z.array(id).max(100).refine(ids => new Set(ids).size === ids.length),
   technicalContentReviewed: z.boolean(), expiresAt: z.string().datetime({ offset: true }).nullable(),
 }).strict();
@@ -37,6 +42,7 @@ export const driveFolderCommand = z.discriminatedUnion('operation', [
 export const driveFolderSnapshot = z.object({ id: z.string().uuid(), revision: z.number().int().positive(),
   state: z.enum(['DRAFT', 'ACTIVE', 'DISABLED']), details: driveFolderDetails,
   clientName: z.string().min(1), clientEpoch: z.number().int().positive(),
+  practice: z.object({ id, title: z.string().min(1), contextSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
   audience: z.array(z.object({ id, epoch: z.number().int().positive(), role: z.string() }).strict()).max(100),
   publisherId: id.nullable(), publisherEpoch: z.number().int().positive().nullable(), updatedAt: z.string().datetime({ offset: true }),
 }).strict();
@@ -44,5 +50,5 @@ export type DriveFolderCommand = z.infer<typeof driveFolderCommand>;
 export type DriveFolderDetails = z.infer<typeof driveFolderDetails>;
 export type DriveFolderSnapshot = z.infer<typeof driveFolderSnapshot>;
 export class DriveFolderError extends Error {
-  constructor(public readonly code: 'DENIED' | 'STALE' | 'CLOSED' | 'DUPLICATE' | 'CONTENT_REVIEW_REQUIRED' | 'RECIPIENT_UNAVAILABLE' | 'CLIENT_UNAVAILABLE') { super('DRIVE_FOLDER_' + code); }
+  constructor(public readonly code: 'DENIED' | 'STALE' | 'CLOSED' | 'DUPLICATE' | 'PRACTICE_ALREADY_LINKED' | 'CONTENT_REVIEW_REQUIRED' | 'RECIPIENT_UNAVAILABLE' | 'CLIENT_UNAVAILABLE') { super('DRIVE_FOLDER_' + code); }
 }
