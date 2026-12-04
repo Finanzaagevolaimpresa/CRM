@@ -12,7 +12,7 @@ export const contractRecipient = z.string().trim().email().max(254).transform(va
 export const contractInvitationCommand = z.object({
   commandId: z.string().uuid(), documentId: z.string().uuid(), contentHash: contractDigest,
   recipient: contractRecipient, signerName: z.string().trim().min(2).max(160),
-  expiresInDays: z.number().int().min(1).max(30), delivery: z.enum(['LINK', 'EMAIL']),
+  expiresInDays: z.union([z.literal(1), z.literal(7), z.literal(30)]), delivery: z.enum(['LINK', 'EMAIL']),
   previewConfirmed: z.literal(true), recipientConfirmed: z.literal(true),
 }).strict();
 export const contractRevisionCommand = z.object({
