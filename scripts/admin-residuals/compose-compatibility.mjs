@@ -177,7 +177,7 @@ try {
     } else if (path === 'src/components/drive-video-editor.tsx') {
       content = "export function DriveVideoEditor(props: { id: string; current: unknown; people: unknown }) { void props; return <p>Gestione dei riferimenti Drive sospesa durante il recupero applicativo compatibile. Riferimenti e storico sono conservati; la lettura resta soggetta ai permessi correnti.</p>; }\n";
     } else if (path === 'src/components/drive-folder-editor.tsx') {
-      content = "export function DriveFolderEditor(props: { id: string; current: unknown; people: unknown; clients: unknown; initialClientId?: string }) { void props; return <p>Gestione dei fascicoli Drive sospesa durante il recupero applicativo compatibile. Riferimenti e storico sono conservati; la lettura resta soggetta ai permessi correnti.</p>; }\n";
+      content = "export function DriveFolderEditor(props: { id: string; current: unknown; people: unknown; clients: unknown; practices: unknown; initialClientId?: string; initialPracticeId?: string }) { void props; return <p>Gestione dei fascicoli Drive sospesa durante il recupero applicativo compatibile. Riferimenti e storico sono conservati; la lettura resta soggetta ai permessi correnti.</p>; }\n";
     }
     // Suspend preparation and delegated execution, including event capture and
     // newsletter admission. Recovery remains closed even if the previous release
