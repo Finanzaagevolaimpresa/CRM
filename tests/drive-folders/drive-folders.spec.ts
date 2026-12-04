@@ -7,6 +7,7 @@ const db = new PrismaClient();
 type Person = { id: string; email: string; name: string };
 const f = JSON.parse(readFileSync(path.join(process.env.FOLDER_EVIDENCE!, 'fixture.json'), 'utf8')) as {
   clientId: string; emptyClientId: string; people: Record<string, Person>;
+  practiceFolders: { practiceId: string; folderId: string; url: string; title: string }[];
 };
 const password = process.env.FOLDER_BROWSER_PASSWORD!, origin = process.env.APP_ORIGIN!;
 test.beforeAll(async () => { await assertAiOrchestratorEphemeralDatabaseIdentity(db); });
@@ -127,4 +128,48 @@ test('ordinary UI identity reconfirmation preserves choices and terminally close
     expect(await db.adminRecordRevision.count({ where: { model: 'DriveFolderReference', recordId: id, operation: 'CLOSE' } })).toBe(1);
     expect(await db.adminRecordRevision.count({ where: { model: 'DriveFolderReference', recordId: id, operation: 'CREATE' } })).toBe(1);
   } finally { await admin.context.close(); }
+});
+
+test('Admin client chooser and exact practice entry open the verified folder with a contextual server check', async ({ browser }) => {
+  const admin = await session(browser, 'admin', true);
+  try {
+    await admin.page.goto('/clients/' + f.clientId);
+    for (const item of f.practiceFolders) {
+      const card = admin.page.locator('#file-condivisi [data-folder-id="' + item.folderId + '"]');
+      await expect(card.getByRole('heading', { name: item.title, exact: true })).toBeVisible();
+      const href = await card.getByRole('link', { name: 'Apri cartella Drive', exact: true }).getAttribute('href');
+      expect(href).toContain('context=CLIENT&record=' + f.clientId);
+      const response = await sessionResponse(admin.page, href!);
+      expect(response.status()).toBe(302); expect(response.headers().location).toBe(item.url);
+    }
+    await admin.page.locator('#file-condivisi').screenshot({ path: path.join(process.env.FOLDER_EVIDENCE!, 'client-folders-desktop.png') });
+    const item = f.practiceFolders[0];
+    await admin.page.goto('/technical-office/practices/' + item.practiceId);
+    const panel = admin.page.locator('#cartella-drive');
+    await expect(panel.getByText(item.title, { exact: true })).toBeVisible();
+    await expect(panel.getByText(f.practiceFolders[1].title, { exact: true })).toHaveCount(0);
+    await panel.getByRole('link', { name: 'Collega cartella a questa pratica', exact: true }).click();
+    await expect(admin.page.getByLabel('Pratica associata', { exact: true })).toHaveValue(item.practiceId);
+    await expect(admin.page.getByLabel('Cliente / account', { exact: true })).toHaveValue(f.clientId);
+  } finally { await admin.context.close(); }
+});
+
+test('two technical profiles see only their assigned practice folders; direct foreign links and confidential routes stay denied', async ({ browser }) => {
+  const technicians = [await session(browser, 'technical'), await session(browser, 'technicalB')];
+  try {
+    for (const [index, technician] of technicians.entries()) {
+      const own = f.practiceFolders[index], other = f.practiceFolders[1 - index];
+      await technician.page.goto('/technical-work/practices/' + own.practiceId);
+      const panel = technician.page.locator('#cartella-drive');
+      await expect(panel.getByText(own.title, { exact: true })).toBeVisible();
+      await expect(panel.getByText(other.title, { exact: true })).toHaveCount(0);
+      const href = await panel.getByRole('link', { name: 'Apri cartella Drive', exact: true }).getAttribute('href');
+      const response = await sessionResponse(technician.page, href!);
+      expect(response.status()).toBe(302); expect(response.headers().location).toBe(own.url);
+      expect((await direct(technician.page, other.folderId)).status()).toBe(404);
+      expect((await sessionResponse(technician.page, '/drive-folders/' + own.folderId + '/open?context=PRACTICE&record=' + other.practiceId)).status()).toBe(404);
+      for (const route of ['/clients/' + f.clientId, '/payments', '/contracts']) expect((await sessionResponse(technician.page, route)).status()).toBe(404);
+      await panel.screenshot({ path: path.join(process.env.FOLDER_EVIDENCE!, 'technical-' + (index + 1) + '-folder-desktop.png') });
+    }
+  } finally { for (const item of technicians) await item.context.close(); }
 });

@@ -10,8 +10,9 @@ type Preview = Extract<Awaited<ReturnType<typeof previewDriveFolderAction>>, { o
 const field = 'block w-full rounded-xl border p-3 font-normal';
 const button = 'rounded-xl border p-3 font-bold disabled:opacity-50';
 const subscribe = () => () => {}, clientReady = () => true, serverReady = () => false;
-export function DriveFolderEditor({ id, current: initialCurrent, people, clients, initialClientId = '' }: {
+export function DriveFolderEditor({ id, current: initialCurrent, people, clients, practices, initialClientId = '', initialPracticeId }: {
   id: string; current: DriveFolderSnapshot | null; people: Person[]; clients: { id: string; name: string }[]; initialClientId?: string;
+  practices: { id: string; clientId: string; title: string }[]; initialPracticeId?: string;
 }) {
   const interactive = useSyncExternalStore(subscribe, clientReady, serverReady);
   // Preserve the editing baseline as well as the choices during action refreshes.
@@ -21,7 +22,7 @@ export function DriveFolderEditor({ id, current: initialCurrent, people, clients
   // through inline reconfirmation and terminal reconciliation of its commands.
   const [folderId] = useState(id);
   const [details, setDetails] = useState<DriveFolderDetails>(current?.details ?? { url: '', title: '', clientId: initialClientId,
-    people: [], technicalContentReviewed: false, expiresAt: null });
+    ...(initialPracticeId ? { practiceId: initialPracticeId } : {}), people: [], technicalContentReviewed: false, expiresAt: null });
   const [proposal, setProposal] = useState<{ command: DriveFolderCommand; preview: Preview } | null>(null);
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [done, setDone] = useState(false);
   const [message, setMessage] = useState(''), [stepUp, setStepUp] = useState(false), [consent, setConsent] = useState(false);
@@ -61,10 +62,18 @@ export function DriveFolderEditor({ id, current: initialCurrent, people, clients
     <p>Le cartelle Drive possono essere configurate per chiunque abbia il link. Il CRM limita chi vede il riferimento qui; disabilitarlo
       non revoca un link già copiato né impedisce l’inoltro. I permessi Google restano separati e invariati.</p>
     <fieldset disabled={locked} className="space-y-4">
-      <label className="block font-bold">Cliente / account<select aria-label="Cliente / account" className={field} value={details.clientId} onChange={e => patch({ clientId: e.target.value })}>
+      <label className="block font-bold">Cliente / account<select aria-label="Cliente / account" className={field} value={details.clientId} onChange={e => patch({ clientId: e.target.value, practiceId: undefined })}>
         <option value="">Seleziona un cliente esistente</option>
         {details.clientId && !clients.some(c => c.id === details.clientId) && <option value={details.clientId}>Cliente non disponibile</option>}
         {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label className="block font-bold">Pratica associata<select aria-label="Pratica associata" className={field}
+        value={details.practiceId ?? ''} disabled={!!current && !current.practice} onChange={e => patch({ practiceId: e.target.value || undefined })}>
+        <option value="" disabled={!!current?.practice}>Fascicolo generale del cliente</option>
+        {details.practiceId && !practices.some(p => p.id === details.practiceId && p.clientId === details.clientId) && <option value={details.practiceId}>Pratica non disponibile</option>}
+        {practices.filter(p => p.clientId === details.clientId).map(p => <option key={p.id} value={p.id}>{p.title} · {p.id}</option>)}
+      </select></label>
+      <p className="text-sm">Scegli la pratica esatta dopo aver verificato la cartella. I riferimenti generali esistenti restano separati: per una pratica crea un collegamento dedicato.
+        I destinatari devono avere anche accesso corrente alla pratica. Una riassegnazione richiede la riconferma dell’associazione.</p>
       <label className="block font-bold">Titolo del fascicolo<input className={field} maxLength={160} value={details.title} onChange={e => patch({ title: e.target.value })}/></label>
       <label className="block font-bold">Link della cartella Google Drive<input className={field} type="url" maxLength={2048} value={details.url}
         onChange={e => patch({ url: e.target.value })} placeholder="https://drive.google.com/drive/folders/…"/></label>
@@ -90,13 +99,14 @@ export function DriveFolderEditor({ id, current: initialCurrent, people, clients
     </fieldset>
     {!proposal && !done && <div className="flex flex-wrap gap-3">
       <button className={button} disabled={locked} onClick={() => prepare('SAVE_DRAFT')}>Salva bozza privata</button>
-      <button className={button} disabled={locked || !current || current.details.url !== details.url || current.details.clientId !== details.clientId}
+      <button className={button} disabled={locked || !current || current.details.url !== details.url || current.details.clientId !== details.clientId || current.details.practiceId !== details.practiceId}
         onClick={() => prepare('ACTIVATE')}>Attiva per le persone scelte</button>
       {current && <button className={button} disabled={locked} onClick={() => prepare('DISABLE')}>Disabilita il riferimento CRM</button>}
     </div>}
     {proposal && !done && <section className="space-y-3 rounded-xl border p-4" aria-label="Riepilogo Fascicolo Drive">
       <h2 className="font-bold">Conferma {proposal.command.operation === 'ACTIVATE' ? 'attivazione' : proposal.command.operation === 'SAVE_DRAFT' ? 'bozza privata' : 'disabilitazione'}</h2>
       <p>{proposal.preview.clientName} · {proposal.preview.title}</p><p className="break-all">{proposal.preview.url}</p>
+      {proposal.preview.practiceTitle && <p>Pratica associata: {proposal.preview.practiceTitle}</p>}
       <ul>{proposal.preview.people.map(p => <li key={p.id}>{p.name} · {p.email}</li>)}</ul>
       <p>Scadenza: {proposal.preview.expiresAt ?? 'nessuna'}. Nessun accesso aggiuntivo a clienti, documenti, video o gestione.
         {proposal.command.operation !== 'ACTIVATE' && ' La cartella non sarà visibile ai destinatari nel CRM.'}</p>
