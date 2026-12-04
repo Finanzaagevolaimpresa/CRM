@@ -21,7 +21,7 @@ function fixture() {
 function event(intent: SyntheticIntent, fields: Omit<SyntheticEvent, 'id' | 'binding'> | Record<string, unknown>) {
   return { id: randomUUID(), binding: intent.binding, ...fields };
 }
-function apply(intent: SyntheticIntent, fields: Record<string, unknown>) { return reduceSyntheticIntent(intent, event(intent, fields), now); }
+function apply(intent: SyntheticIntent, fields: Record<string, unknown>, at = now) { return reduceSyntheticIntent(intent, event(intent, fields), at); }
 function waiting(intent: SyntheticIntent) {
   return apply(apply(intent, { type: 'SUBMIT' }).intent, { type: 'ACCEPTED', reference: 'synthetic:one', authenticated: true }).intent;
 }
@@ -152,4 +152,84 @@ test('serialized double clicks claim one synthetic submission; a copied link doe
   const linked = waiting(createSyntheticIntent(p, p.confirmationDigest));
   assert.equal(linked.mail, 'NOT_SENT');
   assert.throws(() => apply(linked, { type: 'MAIL_ACCEPTED', reference: 'synthetic:mail', authenticated: true }));
+});
+
+for (const closure of ['expiry', 'revocation'] as const) {
+  test(`PR272-R1: ${closure} closes signer access while the verified artifact remains recoverable`, () => {
+    let intent = waiting(fixture().intent);
+    const proof = signature(intent);
+    intent = apply(intent, proof).intent;
+    intent = apply(intent, { type: 'ARCHIVE_FAILED' }).intent;
+    const at = closure === 'expiry' ? new Date('2026-12-05T10:00:00Z') : now;
+    if (closure === 'revocation') intent = apply(intent, { type: 'REVOKE' }).intent;
+    const recovery = apply(intent, { type: 'RECONCILE' }, at);
+    intent = recovery.intent;
+    assert.equal(syntheticAccessCurrent(intent, at), false);
+    assert.equal(intent.localAccess, false);
+    assert.equal(intent.stage, 'ARCHIVE_PENDING');
+    assert.equal(intent.cancellation, 'NONE');
+    assert.deepEqual(recovery.instructions, ['RETRIEVE_AND_ARCHIVE']);
+    assert.throws(() => apply(intent, { type: 'SUBMIT' }, at));
+    // A later duplicate signature cannot discard the already verified artifact.
+    const duplicate = apply(intent, proof, at);
+    assert.equal(duplicate.intent.stage, 'ARCHIVE_PENDING');
+    assert.deepEqual(duplicate.instructions, []);
+    const archived = { type: 'ARCHIVED', artifactSha256: proof.artifactSha256, evidenceHash: proof.evidenceHash, originalVerified: true };
+    for (const patch of [{ artifactSha256: '0'.repeat(64) }, { evidenceHash: '0'.repeat(64) }, { originalVerified: false }])
+      assert.throws(() => apply(intent, { ...archived, ...patch }, at));
+    assert.throws(() => reduceSyntheticIntent(intent, { ...event(intent, archived), binding: '0'.repeat(64) }, at));
+    intent = apply(intent, archived, at).intent;
+    assert.equal(intent.stage, 'ARCHIVED');
+    assert.equal(syntheticAccessCurrent(intent, at), false);
+    assert.deepEqual(intent.artifact, { sha256: proof.artifactSha256, evidenceHash: proof.evidenceHash });
+    assert.deepEqual(apply(intent, { type: 'RECONCILE' }, at).instructions, []);
+    assert.throws(() => apply(intent, { type: 'SUBMIT' }, at));
+  });
+}
+
+test('PR272-R1: closing access after archive retains its completion and never requests cancellation', () => {
+  let intent = waiting(fixture().intent);
+  const proof = signature(intent);
+  intent = apply(intent, proof).intent;
+  intent = apply(intent, { type: 'ARCHIVED', artifactSha256: proof.artifactSha256, evidenceHash: proof.evidenceHash, originalVerified: true }).intent;
+  for (const at of [now, new Date('2026-12-06T10:00:00Z')]) {
+    const closed = apply(intent, { type: 'REVOKE' }, at);
+    assert.equal(closed.intent.stage, 'ARCHIVED');
+    assert.equal(closed.intent.cancellation, 'NONE');
+    assert.equal(syntheticAccessCurrent(closed.intent, at), false);
+    assert.deepEqual(closed.instructions, []);
+    assert.equal(apply(closed.intent, proof, at).intent.stage, 'ARCHIVED');
+  }
+});
+
+test('PR272-R2: distinct repeated revocations preserve pending, uncertain and confirmed cancellation', () => {
+  let intent = waiting(fixture().intent);
+  const revoke = event(intent, { type: 'REVOKE' });
+  const first = reduceSyntheticIntent(intent, revoke, now);
+  assert.deepEqual(first.instructions, ['REQUEST_CANCELLATION']);
+  intent = first.intent;
+  for (const state of ['REQUIRED', 'UNKNOWN', 'CONFIRMED']) {
+    if (state === 'UNKNOWN') intent = apply(intent, { type: 'TIMEOUT' }).intent;
+    if (state === 'CONFIRMED') intent = apply(intent, { type: 'CANCELLED', reference: 'synthetic:one', authenticated: true }).intent;
+    const repeated = apply(intent, { type: 'REVOKE' });
+    assert.equal(repeated.intent.cancellation, state);
+    assert.equal(repeated.intent.localAccess, false);
+    assert.deepEqual(repeated.instructions, []);
+    const replay = reduceSyntheticIntent(repeated.intent, revoke, now);
+    assert.equal(replay.replay, true);
+    assert.equal(replay.intent.cancellation, state);
+    assert.deepEqual(replay.instructions, []);
+    intent = repeated.intent;
+  }
+});
+
+test('PR272-R2: a never-submitted invitation can be revoked repeatedly without a remote operation', () => {
+  let { intent } = fixture();
+  for (let count = 0; count < 2; count++) {
+    const closed = apply(intent, { type: 'REVOKE' }); intent = closed.intent;
+    assert.equal(intent.stage, 'REVOKED');
+    assert.equal(intent.cancellation, 'NONE');
+    assert.deepEqual(closed.instructions, []);
+    assert.throws(() => apply(intent, { type: 'SUBMIT' }));
+  }
 });

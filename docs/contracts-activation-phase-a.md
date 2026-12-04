@@ -16,6 +16,8 @@ La conferma vincola proprietario/generazione, versione/digest, originale, firmat
 
 Le prove esercitano doppio clic serializzato, timeout senza reinvio, riconciliazione, ricevute duplicate o discordanti, firma incompleta/non valida, archivio fallito e recupero dello stesso artefatto, revoca durante la richiesta incerta, annullamento remoto da attestare ed eventi tardivi su revisioni vecchie. Accettazione della pratica di firma e accettazione/consegna della mail hanno ricevute distinte. L'unico tipo di firma del modello è `SIMULATED_NOT_QUALIFIED`.
 
+Scadenza e revoca chiudono l'accesso del firmatario senza interrompere l'archiviazione server di un artefatto già verificato per quella revisione. Il recupero richiede gli stessi digest e conserva i dinieghi di accesso e nuovo invio. Una revoca ripetuta, anche con una nuova ricevuta, non riapre l'annullamento già confermato né reinvia quello in attesa o incerto. Le regressioni PR272-R1/R2 comprendono questi casi e la revoca ripetuta prima di qualsiasi invio.
+
 **Limite esplicito:** il giornale del modello è in memoria. I valori `authenticated` e `independentlyVerified` rappresentano risultati simulati, non una verifica di callback o certificato. Non è qualificata la durabilità del futuro servizio, la crittografia del prestatore o una firma reale. Prima della fase esterna occorrono adattatore concreto, prova di crash e concorrenza PostgreSQL, verifica degli originali e pacchetto di esecuzione pertinente.
 
 ## Persistenza proposta e rientro

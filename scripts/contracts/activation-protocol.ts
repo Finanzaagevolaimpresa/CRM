@@ -77,6 +77,19 @@ export function syntheticAccessCurrent(intent: SyntheticIntent, now: Date) {
   return Number.isFinite(now.getTime()) && intent.localAccess && new Date(intent.expiresAt) > now;
 }
 
+/** Withdraw signer access without discarding evidence already verified for this
+ * revision. Returns true only for the first cancellation request. */
+function closeLocalAccess(intent: SyntheticIntent) {
+  if (!intent.localAccess) return false;
+  intent.localAccess = false;
+  if (intent.stage === 'ARCHIVE_PENDING' || intent.stage === 'ARCHIVED') return false;
+  const submitted = intent.stage !== 'PREPARED';
+  intent.stage = 'REVOKED';
+  if (!submitted || intent.cancellation !== 'NONE') return false;
+  intent.cancellation = 'REQUIRED';
+  return true;
+}
+
 /** Called under an atomic journal compare-and-swap in the harness. A real
  * adapter must authenticate observations and independently validate signatures;
  * booleans in this specification are NOT an HTTP callback verification method.
@@ -94,10 +107,7 @@ export function reduceSyntheticIntent(previous: SyntheticIntent, raw: unknown, n
   const next = structuredClone(previous);
   if (Object.keys(next.events).length >= 256) denied();
   const expired = new Date(next.expiresAt) <= now;
-  if (expired && next.localAccess) {
-    next.localAccess = false; next.stage = 'REVOKED';
-    if (previous.stage !== 'PREPARED' && previous.stage !== 'ARCHIVED') next.cancellation = 'REQUIRED';
-  }
+  if (expired) closeLocalAccess(next);
   switch (event.type) {
     case 'SUBMIT':
       if (next.stage !== 'PREPARED' || !next.localAccess) denied();
@@ -133,7 +143,7 @@ export function reduceSyntheticIntent(previous: SyntheticIntent, raw: unknown, n
         || event.signerSetHash !== next.signerSetHash || !event.independentlyVerified) integrity();
       if (next.artifact) {
         if (next.artifact.sha256 !== event.artifactSha256 || next.artifact.evidenceHash !== event.evidenceHash) integrity();
-        if (next.localAccess && ['ARCHIVE_PENDING', 'ARCHIVED'].includes(next.stage)) break;
+        if (['ARCHIVE_PENDING', 'ARCHIVED'].includes(next.stage)) break;
       }
       if (!next.localAccess || next.stage !== 'WAITING_SIGNER') {
         next.stage = next.localAccess ? 'REVIEW_REQUIRED' : 'REVOKED'; instructions.push('MANUAL_REVIEW'); break;
@@ -141,17 +151,14 @@ export function reduceSyntheticIntent(previous: SyntheticIntent, raw: unknown, n
       next.artifact = { sha256: event.artifactSha256, evidenceHash: event.evidenceHash };
       next.stage = 'ARCHIVE_PENDING'; instructions.push('RETRIEVE_AND_ARCHIVE'); break;
     case 'ARCHIVED':
-      if (next.stage !== 'ARCHIVE_PENDING' || !next.localAccess || next.artifact?.sha256 !== event.artifactSha256
+      if (next.stage !== 'ARCHIVE_PENDING' || next.artifact?.sha256 !== event.artifactSha256
         || next.artifact?.evidenceHash !== event.evidenceHash) integrity();
       next.stage = 'ARCHIVED'; break;
     case 'ARCHIVE_FAILED':
       if (next.stage !== 'ARCHIVE_PENDING') denied();
       break;
     case 'REVOKE':
-      next.localAccess = false; next.stage = 'REVOKED';
-      if (previous.stage !== 'PREPARED' && previous.stage !== 'ARCHIVED') {
-        next.cancellation = 'REQUIRED'; instructions.push('REQUEST_CANCELLATION');
-      }
+      if (closeLocalAccess(next)) instructions.push('REQUEST_CANCELLATION');
       break;
     case 'CANCELLED':
       if (next.localAccess || next.cancellation === 'NONE' || next.remoteReference !== event.reference) integrity();
