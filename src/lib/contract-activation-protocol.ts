@@ -54,6 +54,12 @@ export function createSyntheticIntent(prepared: ReturnType<typeof prepareActivat
     artifact: null, events: {}, version: 0 };
 }
 const eventBase = { id, binding: contractDigest };
+const terminalReference = {
+  reference: z.string().regex(/^synthetic:[A-Za-z0-9_-]+$/),
+  // Required to establish a previously unknown reference. Existing receipts
+  // already bound by ACCEPTED may omit it; a supplied key must always match.
+  operationKey: contractDigest.optional(), authenticated: z.literal(true),
+};
 export const syntheticEvent = z.discriminatedUnion('type', [
   z.object({ ...eventBase, type: z.literal('SUBMIT') }).strict(),
   z.object({ ...eventBase, type: z.literal('TIMEOUT') }).strict(),
@@ -61,14 +67,14 @@ export const syntheticEvent = z.discriminatedUnion('type', [
   z.object({ ...eventBase, type: z.literal('ACCEPTED'), reference: z.string().regex(/^synthetic:[A-Za-z0-9_-]+$/), authenticated: z.literal(true) }).strict(),
   z.object({ ...eventBase, type: z.literal('MAIL_ACCEPTED'), reference: z.string().regex(/^synthetic:[A-Za-z0-9_-]+$/), authenticated: z.literal(true) }).strict(),
   z.object({ ...eventBase, type: z.literal('DELIVERED'), reference: z.string(), authenticated: z.literal(true) }).strict(),
-  z.object({ ...eventBase, type: z.literal('SIGNATURE'), reference: z.string(), authenticated: z.literal(true),
+  z.object({ ...eventBase, ...terminalReference, type: z.literal('SIGNATURE'),
     kind: z.literal('SIMULATED_NOT_QUALIFIED'), originalSha256: contractDigest, signerSetHash: contractDigest,
     artifactSha256: contractDigest, evidenceHash: contractDigest, independentlyVerified: z.boolean() }).strict(),
   z.object({ ...eventBase, type: z.literal('ARCHIVED'), artifactSha256: contractDigest, evidenceHash: contractDigest,
     originalVerified: z.literal(true) }).strict(),
   z.object({ ...eventBase, type: z.literal('ARCHIVE_FAILED') }).strict(),
   z.object({ ...eventBase, type: z.literal('REVOKE') }).strict(),
-  z.object({ ...eventBase, type: z.literal('CANCELLED'), reference: z.string(), authenticated: z.literal(true) }).strict(),
+  z.object({ ...eventBase, ...terminalReference, type: z.literal('CANCELLED') }).strict(),
 ]);
 export type SyntheticEvent = z.infer<typeof syntheticEvent>;
 export type NextInstruction = 'SUBMIT_ONCE' | 'QUERY_BY_OPERATION_KEY' | 'RETRIEVE_AND_ARCHIVE' | 'REQUEST_CANCELLATION' | 'MANUAL_REVIEW';
@@ -87,6 +93,21 @@ function closeLocalAccess(intent: SyntheticIntent) {
   if (!submitted || intent.cancellation !== 'NONE') return false;
   intent.cancellation = 'REQUIRED';
   return true;
+}
+
+/** A terminal observation can be the first response to a submitted operation.
+ * It must attest that exact operation key; this never invents an ACCEPTED event
+ * or grants access. A real adapter must authenticate this correlation itself. */
+function bindTerminalReference(intent: SyntheticIntent, evidence: { reference: string; operationKey?: string }) {
+  if (evidence.operationKey !== undefined && evidence.operationKey !== intent.key) integrity();
+  if (intent.remoteReference !== null) {
+    if (intent.remoteReference !== evidence.reference) integrity();
+    return;
+  }
+  const submitted = ['SUBMITTING', 'UNKNOWN'].includes(intent.stage)
+    || intent.stage === 'REVOKED' && intent.cancellation !== 'NONE';
+  if (!submitted || evidence.operationKey !== intent.key) integrity();
+  intent.remoteReference = evidence.reference;
 }
 
 /** Called under an atomic journal compare-and-swap in the harness. A real
@@ -138,13 +159,14 @@ export function reduceSyntheticIntent(previous: SyntheticIntent, raw: unknown, n
       if (!next.mailReference || next.mailReference !== event.reference) integrity();
       next.mail = 'DELIVERED'; break;
     case 'SIGNATURE':
-      if (next.remoteReference !== event.reference || event.originalSha256 !== next.originalSha256
+      if (event.originalSha256 !== next.originalSha256
         || event.signerSetHash !== next.signerSetHash || !event.independentlyVerified) integrity();
+      bindTerminalReference(next, event);
       if (next.artifact) {
         if (next.artifact.sha256 !== event.artifactSha256 || next.artifact.evidenceHash !== event.evidenceHash) integrity();
         if (['ARCHIVE_PENDING', 'ARCHIVED'].includes(next.stage)) break;
       }
-      if (!next.localAccess || next.stage !== 'WAITING_SIGNER') {
+      if (!next.localAccess || !['SUBMITTING', 'UNKNOWN', 'WAITING_SIGNER'].includes(next.stage)) {
         next.stage = next.localAccess ? 'REVIEW_REQUIRED' : 'REVOKED'; instructions.push('MANUAL_REVIEW'); break;
       }
       next.artifact = { sha256: event.artifactSha256, evidenceHash: event.evidenceHash };
@@ -160,7 +182,8 @@ export function reduceSyntheticIntent(previous: SyntheticIntent, raw: unknown, n
       if (closeLocalAccess(next)) instructions.push('REQUEST_CANCELLATION');
       break;
     case 'CANCELLED':
-      if (next.localAccess || next.cancellation === 'NONE' || next.remoteReference !== event.reference) integrity();
+      if (next.localAccess || next.cancellation === 'NONE') integrity();
+      bindTerminalReference(next, event);
       next.cancellation = 'CONFIRMED'; break;
   }
   next.events[event.id] = eventHash; next.version++;

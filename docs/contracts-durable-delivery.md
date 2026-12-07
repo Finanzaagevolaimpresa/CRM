@@ -2,7 +2,7 @@
 
 Prosecuzione del 7 dicembre 2026 nella delivery «Implementa flusso lead e documenti», su richiesta diretta di Antonio di completare l'implementazione. Base verificata: main/runtime PR272+PR273, `5164fb0cfedc29eac2203c00e48f356778843ff1`, schema79. Il rilascio R05 rimane concluso e non viene riaperto.
 
-Antonio ha indicato **assistenza@finanzaagevolaimpresa.it** come mittente dei contratti. Il nuovo piano usa questo indirizzo anche come Reply-To. La scelta sostituisce il riferimento storico a comunicazioni@; non attesta credenziali, ammissione SMTP o un invio reale. Il prodotto di firma non è ancora indicato: non è stata scelta o contattata un'integrazione concorrente.
+Antonio ha indicato **assistenza@finanzaagevolaimpresa.it** come mittente dei contratti. Il nuovo piano usa questo indirizzo anche come Reply-To. La scelta sostituisce il riferimento storico a comunicazioni@; non attesta credenziali, ammissione SMTP o un invio reale. Antonio ha confermato che FAI non ha ancora un servizio di firma attivo e che lo attiverà a breve; il prodotto non è ancora indicato. Non è stata scelta o contattata un'integrazione concorrente.
 
 ## Implementazione
 
@@ -13,6 +13,8 @@ La conferma è cifrata e vincolata alla sessione e all'attore, con durata di 15 
 Piano e stati sono cifrati con AES-256-GCM e associati a intento/revisione. Il giornale append-only verifica digest, ordine e catena prima di usarli; non salva destinatari o riferimenti remoti in chiaro nelle osservazioni. La chiave della prova nasce nel test e non è una credenziale produttiva. Non sono presenti loader di segreti reali.
 
 Due conferme concorrenti della stessa versione non ammettono due richieste attive. La richiesta e l'eventuale cancellazione hanno ciascuna una registrazione durevole unica: doppio clic, risposta persa, riavvio del processo e accettazione tardiva non autorizzano un secondo invio. Dopo un'interruzione si interroga la stessa chiave di operazione. Un'assenza di ricevuta non viene trasformata in prova che l'invio non sia avvenuto.
+
+Il finding indipendente PR274-R1 ha riprodotto il caso in cui, persa la prima accettazione, il recupero restituisce direttamente cancellazione o firma conclusa. La ricevuta terminale deve attestare la stessa chiave di operazione e il vincolo al piano prima di acquisire un riferimento ancora ignoto; non viene fabbricato un evento di accettazione. Riferimenti già noti discordanti, chiavi errate, richieste mai inviate ed evidenze incomplete restano respinti. La firma simulata di una richiesta ancora valida può passare direttamente al recupero dell'artefatto; una ricevuta tardiva dopo revoca o scadenza conserva l'accesso chiuso e richiede riesame manuale. Un adattatore reale dovrà verificare l'autenticità di questa correlazione, non limitarsi a copiare il valore richiesto nella risposta.
 
 L'archiviazione richiede i byte dello stesso artefatto e rapporto, i digest dell'originale e dell'insieme dei firmatari. Conserva file, versioni e riferimenti nel fascicolo documentale esistente, anche quando deve recuperare un archivio fallito. L'evento remoto `ARCHIVED` da solo è respinto: soltanto la transazione che verifica e salva i file può completare il giornale. Download di originali, artefatti e rapporti resta riservato all'Admin; i trigger proteggono gli oggetti referenziati. Le evidenze di prova restano `SIMULATED_NOT_QUALIFIED` e non aggiornano lo stato legale dell'incarico.
 

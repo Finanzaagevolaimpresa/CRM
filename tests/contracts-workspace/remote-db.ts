@@ -36,37 +36,45 @@ async function fixture() {
 }
 function simulator(binding: string) {
   let submitCount = 0, cancelCount = 0, queryCount = 0, retrievalCount = 0;
-  let lostAcknowledgment = false, signed = false, archiveFailure = false, cancelled = false;
+  let lostAcknowledgment = false, lostCancellationAcknowledgment = false, signed = false, archiveFailure = false, cancelled = false;
+  let terminal: SyntheticEvent | undefined;
   let plan: ActivationPlan | null = null;
   let artifact = Buffer.from('%PDF-1.4\n% SIMULATED_NOT_QUALIFIED\n'), report = Buffer.from('');
   const reference = 'synthetic:' + randomUUID();
   const base = () => ({ id: randomUUID(), binding, authenticated: true as const });
   const accepted = (): SyntheticEvent => ({ ...base(), type: 'ACCEPTED', reference });
   const adapter: ContractRemoteSimulator = { kind: 'SIMULATED_NOT_QUALIFIED',
-    async perform(instruction, _key, p) {
+    async perform(instruction, operationKey, p) {
       plan = p;
       if (instruction === 'SUBMIT_ONCE') {
         submitCount++;
         if (lostAcknowledgment) { lostAcknowledgment = false; throw new Error('SYNTHETIC_LOST_RESPONSE'); }
         return [accepted(), ...(p.delivery === 'EMAIL' ? [{ ...base(), type: 'MAIL_ACCEPTED' as const, reference: 'synthetic:mail-' + p.commandId }] : [])];
       }
-      if (instruction === 'REQUEST_CANCELLATION') { cancelCount++; cancelled = true; return [{ ...base(), type: 'CANCELLED', reference }]; }
+      if (instruction === 'REQUEST_CANCELLATION') {
+        cancelCount++; cancelled = true;
+        if (lostCancellationAcknowledgment) { lostCancellationAcknowledgment = false; throw new Error('SYNTHETIC_LOST_CANCELLATION'); }
+        terminal = { ...base(), type: 'CANCELLED', reference, operationKey };
+        return [terminal];
+      }
       if (instruction === 'QUERY_BY_OPERATION_KEY') {
         queryCount++;
-        if (cancelled) return [{ ...base(), type: 'CANCELLED', reference }];
+        if (cancelled) { terminal = { ...base(), type: 'CANCELLED', reference, operationKey }; return [terminal]; }
         if (!signed) return [accepted()];
         report = Buffer.from(JSON.stringify({ kind: 'SIMULATED_NOT_QUALIFIED', documentId: p.documentId,
           originalSha256: p.originalSha256, signerSetHash: hash(p.recipients), artifactSha256: bytesSha256(artifact) }));
-        return [{ ...base(), type: 'SIGNATURE', reference, kind: 'SIMULATED_NOT_QUALIFIED', originalSha256: p.originalSha256,
-          signerSetHash: hash(p.recipients), artifactSha256: bytesSha256(artifact), evidenceHash: bytesSha256(report), independentlyVerified: true }];
+        terminal = { ...base(), type: 'SIGNATURE', reference, operationKey, kind: 'SIMULATED_NOT_QUALIFIED', originalSha256: p.originalSha256,
+          signerSetHash: hash(p.recipients), artifactSha256: bytesSha256(artifact), evidenceHash: bytesSha256(report), independentlyVerified: true };
+        return [terminal];
       }
       return [];
     },
     async retrieve() { retrievalCount++; if (archiveFailure) { archiveFailure = false; throw new Error('SYNTHETIC_ARCHIVE_UNAVAILABLE'); }
       return { artifact, validationReport: report }; },
   };
-  return { adapter, accepted, reference, get plan() { return plan; }, get files() { return { artifact, validationReport: report }; },
+  return { adapter, accepted, reference, get plan() { return plan; }, get terminal() { return terminal!; }, get files() { return { artifact, validationReport: report }; },
     counts: () => ({ submitCount, cancelCount, queryCount, retrievalCount }), loseResponse: () => { lostAcknowledgment = true; },
+    loseCancellationResponse: () => { lostCancellationAcknowledgment = true; },
     sign: () => { signed = true; }, failArchive: () => { archiveFailure = true; }, changeArtifact: () => { artifact = Buffer.from('changed'); } };
 }
 
@@ -119,6 +127,61 @@ test('lost response is reconciled on the same operation key; never blindly resub
   await assert.rejects(executeContractRemote(db, f.owner.session, issued.id, f.event('SUBMIT'), f.runtime, p.adapter));
   assert.equal((await executeContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime, p.adapter)).stage, 'WAITING_SIGNER');
   assert.equal(p.counts().submitCount, 1); assert.equal(p.counts().queryCount, 1);
+});
+
+test('PR274-R1: terminal cancellation binds the submitted operation after lost acceptance, including a lost cancellation response', async () => {
+  for (const lostCancellation of [false, true]) {
+    const f = await fixture(), issued = await f.create(), p = simulator(f.preview.confirmationHash); p.loseResponse();
+    await executeContractRemote(db, f.owner.session, issued.id, f.event('SUBMIT'), f.runtime, p.adapter);
+    if (lostCancellation) p.loseCancellationResponse();
+    const revoked = await executeContractRemote(db, f.owner.session, issued.id, f.event('REVOKE'), f.runtime, p.adapter);
+    assert.equal(revoked.cancellation, lostCancellation ? 'UNKNOWN' : 'CONFIRMED');
+    for (let i = 0; i < 2; i++) {
+      const recovered = await executeContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime, p.adapter);
+      assert.equal(recovered.stage, 'REVOKED'); assert.equal(recovered.cancellation, 'CONFIRMED'); assert.equal(recovered.localAccess, false);
+    }
+    assert.equal((await transitionContractRemote(db, f.owner.session, issued.id, p.terminal, f.runtime)).replay, true);
+    assert.equal((await transitionContractRemote(db, f.owner.session, issued.id, p.accepted(), f.runtime)).instructions.length, 0);
+    assert.deepEqual(p.counts(), { submitCount: 1, cancelCount: 1, queryCount: lostCancellation ? 1 : 0, retrievalCount: 0 });
+    const claims = await db.$queryRawUnsafe<Array<{ count: bigint }>>('SELECT count(*) FROM "ContractRemoteDispatch" WHERE "intentId"=$1::uuid', issued.id);
+    assert.equal(claims[0].count, 2n);
+  }
+});
+
+test('PR274-R1: terminal signature recovers and archives after lost acceptance without an invented acceptance or resend', async () => {
+  const f = await fixture(), issued = await f.create(), p = simulator(f.preview.confirmationHash); p.loseResponse();
+  await executeContractRemote(db, f.owner.session, issued.id, f.event('SUBMIT'), f.runtime, p.adapter); p.sign(); p.failArchive();
+  assert.equal((await executeContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime, p.adapter)).stage, 'ARCHIVE_PENDING');
+  assert.equal((await executeContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime, p.adapter)).stage, 'ARCHIVED');
+  assert.equal((await transitionContractRemote(db, f.owner.session, issued.id, p.terminal, f.runtime)).replay, true);
+  assert.equal((await transitionContractRemote(db, f.owner.session, issued.id, { ...p.terminal, id: randomUUID() }, f.runtime)).instructions.length, 0);
+  assert.equal((await executeContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime, p.adapter)).stage, 'ARCHIVED');
+  const view = await readContractRemote(db, f.owner.session, issued.id, f.runtime);
+  assert.ok(!view.history.some(row => row.stage === 'WAITING_SIGNER'));
+  assert.equal(view.mail, 'NOT_SENT');
+  assert.deepEqual(p.counts(), { submitCount: 1, cancelCount: 0, queryCount: 1, retrievalCount: 2 });
+  const artifacts = await db.$queryRawUnsafe<Array<{ count: bigint }>>('SELECT count(*) FROM "ContractRemoteArtifactEvidence" WHERE "intentId"=$1::uuid', issued.id);
+  assert.equal(artifacts[0].count, 1n);
+  assert.equal(await db.contractSigningEvidence.count({ where: { documentId: f.created.id } }), 0);
+  await assert.rejects(readOrdinaryDocument(db, f.owner.session, 'contract-remote-artifact-' + issued.id, null));
+});
+
+test('PR274-R1: terminal recovery rejects foreign bindings and operation keys, conflicting references and invalid evidence', async () => {
+  const f = await fixture(), other = await fixture(), issued = await f.create(), p = simulator(f.preview.confirmationHash); p.loseResponse();
+  await executeContractRemote(db, f.owner.session, issued.id, f.event('SUBMIT'), f.runtime, p.adapter); p.sign();
+  const query = await transitionContractRemote(db, f.owner.session, issued.id, f.event('RECONCILE'), f.runtime);
+  const [proof] = await p.adapter.perform('QUERY_BY_OPERATION_KEY', query.operationKey, query.plan);
+  assert.equal(proof.type, 'SIGNATURE');
+  if (proof.type !== 'SIGNATURE') throw new Error('SYNTHETIC_PROOF_REQUIRED');
+  for (const patch of [{ binding: other.preview.confirmationHash }, { operationKey: '0'.repeat(64) }, { operationKey: undefined },
+    { originalSha256: '0'.repeat(64) }, { signerSetHash: '0'.repeat(64) }, { independentlyVerified: false }]) {
+    await assert.rejects(transitionContractRemote(db, f.owner.session, issued.id, { ...proof, id: randomUUID(), ...patch }, f.runtime));
+  }
+  assert.equal((await readContractRemote(db, f.owner.session, issued.id, f.runtime)).stage, 'UNKNOWN');
+  await transitionContractRemote(db, f.owner.session, issued.id, proof, f.runtime);
+  await assert.rejects(transitionContractRemote(db, f.owner.session, issued.id, { ...proof, id: randomUUID(), reference: 'synthetic:foreign' }, f.runtime));
+  await archiveContractRemote(db, f.owner.session, issued.id, p.files, f.runtime);
+  assert.equal(p.counts().submitCount, 1);
 });
 
 test('separate process crash after commit, before/after provider acceptance, survives restart without resend', async () => {
