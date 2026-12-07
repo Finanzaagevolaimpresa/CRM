@@ -19,7 +19,7 @@ export function verifyToolingGlobConsumers() {
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   assert.equal(manifest.overrides.tinyglobby, 'npm:glob@14.0.6');
   assert.equal(manifest.overrides['@next/eslint-plugin-next@16.4.5']['fast-glob'], 'npm:glob@14.0.6');
-  assert.equal(manifest.overrides.minimatch, '11.0.8');
+  assert.equal(manifest.overrides.minimatch, '11.0.10');
   const result = [];
   for (const entry of contract.consumers) {
     const packageFile = require.resolve(entry.package + '/package.json');
@@ -129,7 +129,7 @@ export function installToolingGlobCompatibility() {
     // receive the scoped API bridge. No module loader hook or dependency edit.
     require.cache[id].exports = adapter(engine);
   }
-  return { status: 'PASS', replacement: 'glob@14.0.6', matcher: 'minimatch@11.0.8',
+  return { status: 'PASS', replacement: 'glob@14.0.6', matcher: 'minimatch@11.0.10',
     consumers: consumers.map(({ package: name, version, importers }) => ({ name, version, importers })),
     originalConsumersUnmodified: true, scannerExceptions: 0 };
 }

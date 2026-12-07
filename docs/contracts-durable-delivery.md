@@ -33,6 +33,8 @@ La proposta SQL resta fuori da `prisma/migrations`. È applicabile esclusivament
 
 Il servizio richiede contemporaneamente i gate di simulazione esistenti, `CONTRACT_REMOTE_QUALIFICATION=1`, database/origine loopback, sentinella e runtime non produttivo. Accetta solo destinatari sintetici. Nessuna route pubblica, callback del provider, email reale, firma qualificata o attivazione della UI produttiva viene aggiunta. Il simulatore non è convertibile in provider reale con una variabile d'ambiente.
 
+La CI iniziale ha rilevato anche due problemi della base: un client Prisma non generato nella diagnosi email e l'audit del matcher di lint. Le correzioni circoscritte e la regressione di sicurezza sono descritte in [TOOLING_MINIMATCH_20261207_R01.md](TOOLING_MINIMATCH_20261207_R01.md); soglie e controlli restano attivi.
+
 Restano da collegare il prodotto di firma scelto, il trasporto effettivo della casella assistenza@, la verifica autenticata delle ricevute e la validazione della firma reale. Il futuro adattatore dovrà rispettare questo protocollo, senza fidarsi dei booleani o delle evidenze del simulatore. Solo dopo tale qualifica potranno essere identificati SQL produttivo80 definitivo, custodia, prova esterna nominativa, autorizzazione di attivazione e rientro. Queste dipendenze non impediscono di completare e provare ora il servizio durevole indipendente dal fornitore.
 
 ## Rientro
