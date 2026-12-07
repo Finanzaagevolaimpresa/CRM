@@ -413,9 +413,11 @@ test('financial archive transaction serializes a concurrent technical audience c
     details: { ...input.details, people: [technical.user.id] } };
   const preview = await previewDriveFolder(db, admin.session, change);
   let release!: () => void, entered!: () => void;
+  let financialPid = 0;
   const hold = new Promise<void>(resolve => { release = resolve; });
   const ready = new Promise<void>(resolve => { entered = resolve; });
   const admission = db.$transaction(async tx => {
+    financialPid = (await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`)[0].pid;
     await assertFinancialDriveFolderInTransaction(tx, f.id); entered(); await hold;
   }, { timeout: 30000 });
   await Promise.race([ready, admission]);
@@ -423,7 +425,15 @@ test('financial archive transaction serializes a concurrent technical audience c
   const confirmation = confirmDriveFolder(db, admin.session, change, preview.digest, proof())
     .then(value => { settled = true; return { value }; }, error => { settled = true; return { error }; });
   try {
-    await new Promise(resolve => setTimeout(resolve, 150));
+    const deadline = Date.now() + 5000;
+    let blocked = false;
+    do {
+      blocked = (await db.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+          AND ${financialPid} = ANY(pg_blocking_pids(pid))) AS blocked`)[0].blocked;
+      if (!blocked) await new Promise(resolve => setTimeout(resolve, 25));
+    } while (!blocked && !settled && Date.now() < deadline);
+    assert.equal(blocked, true, 'PostgreSQL must attest the mutation waiting on the financial transaction');
     assert.equal(settled, false, 'Audience mutation must wait for the in-flight financial admission');
   } finally { release(); await admission; }
   const result = await confirmation;
