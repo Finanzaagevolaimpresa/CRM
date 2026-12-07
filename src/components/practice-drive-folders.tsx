@@ -13,7 +13,7 @@ export async function PracticeDriveFolders({ session, practiceId }: { session: A
   const context = { kind: 'PRACTICE' as const, id: practiceId };
   const rows = await listDriveFolders(prisma, session, { context, manage }).catch(() => null);
   return <Card title="Cartella Drive della pratica" id="cartella-drive"><div className="space-y-4">
-    <p>Apri il fascicolo collegato a questa pratica. I file si caricano in Drive, nella cartella consentita dal tuo account Google.</p>
+    <p>Apri il fascicolo collegato a questa pratica. Se è prevista una cartella di caricamento distinta, usa «Carica documenti in Drive» con il tuo account Google autorizzato.</p>
     {rows?.length ? <DriveFolderList rows={rows} manage={manage} context={context}/> : <p>{manage
       ? 'Associazione Drive da completare: verifica la cartella esatta della pratica e i destinatari.'
       : 'Nessuna cartella disponibile per questa pratica. L’Admin verifica associazione e destinatari.'}</p>}

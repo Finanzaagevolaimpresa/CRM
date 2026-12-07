@@ -73,8 +73,8 @@ jobs:
         run: |
           set -euo pipefail
           node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/drive-folders-db.test.ts | tee "$FOLDER_EVIDENCE/native.tap"
-          grep -Fx '# tests 27' "$FOLDER_EVIDENCE/native.tap"
-          grep -Fx '# pass 27' "$FOLDER_EVIDENCE/native.tap"
+          grep -Fx '# tests 31' "$FOLDER_EVIDENCE/native.tap"
+          grep -Fx '# pass 31' "$FOLDER_EVIDENCE/native.tap"
           grep -Fx '# skipped 0' "$FOLDER_EVIDENCE/native.tap"
       - name: Synthetic UI fixture and compiled application runner
         if: matrix.target == 'browser'
@@ -93,7 +93,7 @@ jobs:
         if: matrix.target == 'browser'
         run: |
           npx playwright test --config tests/drive-folders/playwright.config.ts
-          node -e "const r=require(process.env.FOLDER_EVIDENCE+'/playwright.json'); if(r.stats.expected!==4 || r.stats.unexpected || r.stats.skipped || r.stats.flaky) process.exit(1)"
+          node -e "const r=require(process.env.FOLDER_EVIDENCE+'/playwright.json'); if(r.stats.expected!==5 || r.stats.unexpected || r.stats.skipped || r.stats.flaky) process.exit(1)"
       - name: Evidence
         if: always()
         uses: actions/upload-artifact@v4

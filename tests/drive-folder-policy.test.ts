@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { parseDriveFolderLink, driveFolderCommand, driveFolderSnapshot, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
+import { parseDriveFolderLink, driveFolderCommand, driveFolderDetails, driveFolderSnapshot, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
 import { canReadFolder, resolveFolderAudience, type FolderPerson } from '../src/lib/drive-folder-policy';
 import { createFolderDecision, verifyFolderDecision } from '../src/lib/drive-folder-decision';
 import { createVideoDecision } from '../src/lib/video-decision';
@@ -53,6 +53,15 @@ test('section permission defaults closed and individual override never grants ma
     assert.equal(evaluatePermission({ role: 'consulente', active: true, permissionOverrides: [
       { permission: 'drive_folders.read', allowed: true }, { permission, allowed: true }] }, permission).allowed, false);
   }
+});
+
+test('upload destinations require an exact practice and never reinterpret legacy details', () => {
+  assert.deepEqual(driveFolderDetails.parse(details), details);
+  const practice = { ...details, practiceId: 'synthetic-practice' };
+  assert.deepEqual(driveFolderDetails.parse(practice), practice);
+  assert.equal(driveFolderDetails.safeParse({ ...details, purpose: 'UPLOAD' }).success, false);
+  assert.equal(driveFolderDetails.safeParse({ ...practice, purpose: 'OTHER' }).success, false);
+  assert.equal(driveFolderDetails.parse({ ...practice, purpose: 'UPLOAD' }).purpose, 'UPLOAD');
 });
 test('only exact selected current users read an active folder; client access and Video rights are irrelevant', () => {
   assert.equal(canReadFolder(row, client, reader, author, now), true);

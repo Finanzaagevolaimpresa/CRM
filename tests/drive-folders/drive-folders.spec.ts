@@ -6,8 +6,8 @@ import { assertAiOrchestratorEphemeralDatabaseIdentity } from '../db/ai-orchestr
 const db = new PrismaClient();
 type Person = { id: string; email: string; name: string };
 const f = JSON.parse(readFileSync(path.join(process.env.FOLDER_EVIDENCE!, 'fixture.json'), 'utf8')) as {
-  clientId: string; emptyClientId: string; people: Record<string, Person>;
-  practiceFolders: { practiceId: string; folderId: string; url: string; title: string }[];
+  clientId: string; emptyClientId: string; emptyPracticeId: string; people: Record<string, Person>;
+  practiceFolders: { practiceId: string; folderId: string; url: string; title: string; uploadFolderId: string; uploadUrl: string; uploadTitle: string }[];
 };
 const password = process.env.FOLDER_BROWSER_PASSWORD!, origin = process.env.APP_ORIGIN!;
 test.beforeAll(async () => { await assertAiOrchestratorEphemeralDatabaseIdentity(db); });
@@ -159,17 +159,84 @@ test('two technical profiles see only their assigned practice folders; direct fo
   try {
     for (const [index, technician] of technicians.entries()) {
       const own = f.practiceFolders[index], other = f.practiceFolders[1 - index];
-      await technician.page.goto('/technical-work/practices/' + own.practiceId);
+      await technician.page.goto('/technical-work');
+      await expect(technician.page.locator('[data-operational-record="' + other.practiceId + '"]')).toHaveCount(0);
+      await technician.page.locator('[data-operational-record="' + own.practiceId + '"]').getByRole('link').click();
+      await expect(technician.page).toHaveURL(new RegExp('/' + own.practiceId + '$'));
       const panel = technician.page.locator('#cartella-drive');
       await expect(panel.getByText(own.title, { exact: true })).toBeVisible();
       await expect(panel.getByText(other.title, { exact: true })).toHaveCount(0);
       const href = await panel.getByRole('link', { name: 'Apri cartella Drive', exact: true }).getAttribute('href');
       const response = await sessionResponse(technician.page, href!);
       expect(response.status()).toBe(302); expect(response.headers().location).toBe(own.url);
+      const uploadHref = await panel.getByRole('link', { name: 'Carica documenti in Drive', exact: true }).getAttribute('href');
+      const uploadResponse = await sessionResponse(technician.page, uploadHref!);
+      expect(uploadResponse.status()).toBe(302); expect(uploadResponse.headers().location).toBe(own.uploadUrl);
+      await expect(panel.getByText(own.uploadTitle, { exact: true })).toBeVisible();
+      await expect(panel.getByText(other.uploadTitle, { exact: true })).toHaveCount(0);
       expect((await direct(technician.page, other.folderId)).status()).toBe(404);
+      expect((await direct(technician.page, other.uploadFolderId)).status()).toBe(404);
+      expect((await sessionResponse(technician.page, '/drive-folders/' + own.uploadFolderId + '/open?context=PRACTICE&record=' + other.practiceId)).status()).toBe(404);
       expect((await sessionResponse(technician.page, '/drive-folders/' + own.folderId + '/open?context=PRACTICE&record=' + other.practiceId)).status()).toBe(404);
       for (const route of ['/clients/' + f.clientId, '/payments', '/contracts']) expect((await sessionResponse(technician.page, route)).status()).toBe(404);
+      await technician.page.goto('/technical-work/practices/' + own.practiceId);
+      await expect(panel.getByRole('link', { name: 'Apri cartella Drive', exact: true })).toBeVisible();
+      await expect(panel.getByRole('link', { name: 'Carica documenti in Drive', exact: true })).toBeVisible();
       await panel.screenshot({ path: path.join(process.env.FOLDER_EVIDENCE!, 'technical-' + (index + 1) + '-folder-desktop.png') });
     }
   } finally { for (const item of technicians) await item.context.close(); }
+});
+
+test('Admin explicitly binds an existing client folder to a new practice and adds a separate upload destination', async ({ browser }) => {
+  const admin = await session(browser, 'admin', true), technical = await session(browser, 'technical');
+  try {
+    await technical.page.goto('/technical-work/practices/' + f.emptyPracticeId);
+    await expect(technical.page.locator('#cartella-drive').getByText(/Nessuna cartella disponibile/)).toBeVisible();
+    const url = 'https://drive.google.com/drive/folders/synthetic_browser_existing_client';
+    await editor(admin.page, 'new');
+    await form(admin.page, 'Synthetic existing client dossier');
+    await admin.page.getByLabel('Cliente / account', { exact: true }).selectOption(f.emptyClientId);
+    await admin.page.getByLabel('Link della cartella Google Drive', { exact: true }).fill(url);
+    await admin.page.getByLabel(/Ho verificato cartella, sottocartelle/).check();
+    const clientReference = await confirm(admin.page, 'Salva bozza privata');
+    await confirm(admin.page, 'Attiva per le persone scelte');
+    const previous = await db.adminRecordRevision.findMany({ where: { recordId: clientReference } });
+    await admin.page.goto('/technical-office/practices/' + f.emptyPracticeId);
+    await admin.page.getByRole('link', { name: 'Collega cartella a questa pratica', exact: true }).click();
+    await expect(admin.page.getByLabel('Pratica associata', { exact: true })).toHaveValue(f.emptyPracticeId);
+    await admin.page.getByLabel('Titolo del fascicolo', { exact: true }).fill('Synthetic exact practice dossier');
+    await admin.page.getByLabel('Link della cartella Google Drive', { exact: true }).fill(url);
+    await admin.page.getByLabel(new RegExp(f.people.technical.email.replaceAll('.', '\\.'))).check();
+    await admin.page.getByLabel(/Ho verificato cartella, sottocartelle/).check();
+    const practiceReference = await confirm(admin.page, 'Salva bozza privata');
+    await confirm(admin.page, 'Attiva per le persone scelte');
+    await editor(admin.page, 'new');
+    await admin.page.getByLabel('Cliente / account', { exact: true }).selectOption(f.emptyClientId);
+    await admin.page.getByLabel('Pratica associata', { exact: true }).selectOption(f.emptyPracticeId);
+    await admin.page.getByLabel('Uso del collegamento', { exact: true }).selectOption('UPLOAD');
+    await admin.page.getByLabel('Titolo del fascicolo', { exact: true }).fill('Synthetic separate technical uploads');
+    await admin.page.getByLabel('Link della cartella Google Drive', { exact: true }).fill(url + '_uploads');
+    await admin.page.getByLabel(new RegExp(f.people.technical.email.replaceAll('.', '\\.'))).check();
+    await admin.page.getByLabel(/Ho verificato cartella, sottocartelle/).check();
+    const uploadReference = await confirm(admin.page, 'Salva bozza privata');
+    await confirm(admin.page, 'Attiva per le persone scelte');
+    await expect(admin.page.getByLabel('Uso del collegamento', { exact: true })).toBeDisabled();
+    // Choosing another context cannot silently turn an existing upload link into a dossier.
+    await admin.page.getByLabel('Cliente / account', { exact: true }).selectOption(f.clientId);
+    await admin.page.getByLabel('Pratica associata', { exact: true }).selectOption(f.practiceFolders[0].practiceId);
+    await expect(admin.page.getByLabel('Uso del collegamento', { exact: true })).toHaveValue('UPLOAD');
+    await technical.page.goto('/technical-work/practices/' + f.emptyPracticeId);
+    const panel = technical.page.locator('#cartella-drive');
+    for (const [label, expected] of [['Apri cartella Drive', url], ['Carica documenti in Drive', url + '_uploads']]) {
+      const href = await panel.getByRole('link', { name: label, exact: true }).getAttribute('href');
+      const response = await sessionResponse(technical.page, href!);
+      expect(response.status()).toBe(302); expect(response.headers().location).toBe(expected);
+    }
+    expect(await db.adminRecordRevision.findMany({ where: { recordId: clientReference } })).toEqual(previous);
+    await panel.screenshot({ path: path.join(process.env.FOLDER_EVIDENCE!, 'new-practice-two-destinations-desktop.png') });
+    for (const reference of [practiceReference, uploadReference, clientReference]) {
+      await editor(admin.page, reference); await confirm(admin.page, 'Disabilita il riferimento CRM');
+    }
+    await technical.page.reload(); await expect(panel.getByRole('link', { name: 'Carica documenti in Drive', exact: true })).toHaveCount(0);
+  } finally { await admin.context.close(); await technical.context.close(); }
 });

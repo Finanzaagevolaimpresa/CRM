@@ -6,7 +6,7 @@ import { syntheticAuthority, syntheticPerson } from './selective-sharing/fixture
 import { assertAiOrchestratorEphemeralDatabaseIdentity } from './db/ai-orchestrator-db-test-guard';
 import { createPrivilegedStepUpToken } from '../src/lib/privileged-step-up-token';
 import { previewDriveFolder, confirmDriveFolder, settleDriveFolder, readDriveFolder, listDriveFolders, driveFolderSetup } from '../src/lib/drive-folder-library';
-import { driveFolderModel, drivePracticeFolderModel, type DriveFolderCommand, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
+import { driveFolderModel, drivePracticeFolderModel, drivePracticeUploadFolderModel, type DriveFolderCommand, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
 import { assignTechnical, revokeTechnical } from './technical-assignments/fixtures';
 import { readClientSharing } from '../src/lib/selective-client-access';
 import { listDriveVideos } from '../src/lib/drive-video-library';
@@ -309,10 +309,13 @@ test('personal technical assignments admit two recipients independently and revo
 
 test('personal assignment expiry closes an otherwise active folder without changing the Drive grant', options, async () => {
   const f = await fixture('consulente', true), target = { kind: 'TechnicalPractice' as const, targetId: f.practice!.id };
-  await assignTechnical(db, admin, target, f.reader, { expiresAt: new Date(Date.now() + 4000).toISOString() });
+  // Give the activation and positive admission time to finish on a loaded host.
+  // Then wait for the signed expiry itself, preserving a real before/after check.
+  const expiresAt = new Date(Date.now() + 30000);
+  await assignTechnical(db, admin, target, f.reader, { expiresAt: expiresAt.toISOString() });
   await transition(f, 'ACTIVATE');
   assert.equal((await readDriveFolder(db, f.reader.session, f.id)).id, f.id);
-  await new Promise(resolve => setTimeout(resolve, 4100));
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, expiresAt.getTime() - Date.now()) + 100));
   await assert.rejects(readDriveFolder(db, f.reader.session, f.id));
   assert.equal((await driveFolderSetup(db, admin.session, f.id)).current!.state, 'ACTIVE');
 });
@@ -336,4 +339,85 @@ test('one practice has one active canonical folder; concurrent replacements cann
   assert.equal(rows.length, 1);
   const loser = rows[0].id === alternate.folderId ? restore : activation;
   await assert.rejects(previewDriveFolder(db, admin.session, { ...loser, commandId: randomUUID() }), /PRACTICE_ALREADY_LINKED/);
+});
+
+test('a verified client folder can be explicitly linked to its exact practice without altering the client reference', options, async () => {
+  const f = await fixture('consulente'); await transition(f, 'ACTIVATE');
+  const previous = await db.adminRecordRevision.findMany({ where: { recordId: f.id } });
+  const practice = await db.technicalPractice.create({ data: { clientId: f.client.id, title: 'Synthetic linked practice',
+    practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: f.reader.user.id, createdById: admin.user.id } });
+  const input = { ...f.input, commandId: randomUUID(), folderId: randomUUID(), expectedVersion: 0,
+    details: { ...f.details, practiceId: practice.id } };
+  const preview = await previewDriveFolder(db, admin.session, input);
+  await confirmDriveFolder(db, admin.session, input, preview.digest, proof());
+  const activation = { ...input, commandId: randomUUID(), expectedVersion: 1, operation: 'ACTIVATE' as const };
+  const p = await previewDriveFolder(db, admin.session, activation);
+  await confirmDriveFolder(db, admin.session, activation, p.digest, proof());
+  const context = { kind: 'PRACTICE' as const, id: practice.id };
+  assert.equal((await readDriveFolder(db, admin.session, input.folderId, true, context)).url, f.details.url);
+  assert.deepEqual(await db.adminRecordRevision.findMany({ where: { recordId: f.id } }), previous);
+  const another = await db.technicalPractice.create({ data: { clientId: f.client.id, title: 'Synthetic different practice',
+    practiceType: 'synthetic', targetEntity: 'synthetic', createdById: admin.user.id } });
+  await assert.rejects(previewDriveFolder(db, admin.session, { ...input, commandId: randomUUID(), folderId: randomUUID(),
+    details: { ...input.details, practiceId: another.id } }), /DUPLICATE/);
+});
+
+async function uploadFixture(f: Awaited<ReturnType<typeof fixture>>, suffix = '_uploads') {
+  const input = { ...f.input, commandId: randomUUID(), folderId: randomUUID(), expectedVersion: 0,
+    details: { ...f.details, url: f.details.url + suffix, purpose: 'UPLOAD' as const } };
+  const preview = await previewDriveFolder(db, admin.session, input);
+  await confirmDriveFolder(db, admin.session, input, preview.digest, proof());
+  return { ...f, id: input.folderId, input, details: input.details, token: preview.digest };
+}
+
+test('distinct upload destination uses its own journal and exact assignments; revocation never grants the dossier', options, async () => {
+  const f = await fixture('consulente', true), other = await syntheticPerson(db, 'Synthetic upload technician B', 'consulente');
+  await db.userPermissionOverride.create({ data: { userId: other.user.id, permission: 'drive_folders.read', allowed: true } });
+  const target = { kind: 'TechnicalPractice' as const, targetId: f.practice!.id }, context = { kind: 'PRACTICE' as const, id: f.practice!.id };
+  await assignTechnical(db, admin, target, f.reader); await assignTechnical(db, admin, target, other);
+  await transition(f, 'ACTIVATE');
+  const previous = await db.adminRecordRevision.findMany({ where: { model: { in: [driveFolderModel, drivePracticeFolderModel] } } });
+  const upload = await uploadFixture(f);
+  await transition(upload, 'ACTIVATE', { people: [f.reader.user.id, other.user.id] });
+  for (const person of [f.reader, other]) {
+    const row = await readDriveFolder(db, person.session, upload.id, false, context);
+    assert.equal(row.url, upload.details.url); assert.equal(row.purpose, 'UPLOAD');
+  }
+  await assert.rejects(readDriveFolder(db, other.session, f.id));
+  assert.equal((await listDriveFolders(db, f.reader.session, { context })).length, 2);
+  await revokeTechnical(db, admin, target, f.reader);
+  await assert.rejects(readDriveFolder(db, f.reader.session, upload.id));
+  assert.equal((await readDriveFolder(db, other.session, upload.id)).id, upload.id);
+  await transition(upload, 'DISABLE'); await assert.rejects(readDriveFolder(db, other.session, upload.id));
+  assert.equal((await readDriveFolder(db, admin.session, f.id, true, context)).url, f.details.url);
+  // The PR273 reader selects only the two old models. No legacy row or hash changes.
+  assert.deepEqual(await db.adminRecordRevision.findMany({ where: { model: { in: [driveFolderModel, drivePracticeFolderModel] } } }), previous);
+  assert.equal(await db.adminRecordRevision.count({ where: { model: drivePracticeUploadFolderModel, recordId: upload.id } }), 3);
+  assert.equal((await settleDriveFolder(db, admin.session, upload.input, upload.token)).confirmed, true);
+});
+
+test('upload purpose cannot be smuggled onto a client or existing dossier and never reuses a foreign folder', options, async () => {
+  const client = await fixture(), f = await fixture('consulente', true), foreign = await fixture('consulente', true);
+  await assert.rejects(transition(client, 'SAVE_DRAFT', { purpose: 'UPLOAD' }));
+  await assert.rejects(transition(f, 'SAVE_DRAFT', { purpose: 'UPLOAD' }));
+  const upload = await uploadFixture(f);
+  await assert.rejects(transition(upload, 'SAVE_DRAFT', { purpose: undefined }));
+  await assert.rejects(transition(upload, 'SAVE_DRAFT', { url: foreign.details.url }), /DUPLICATE/);
+  await assert.rejects(transition(upload, 'SAVE_DRAFT', { url: f.details.url }), /DUPLICATE/);
+  await transition(upload, 'ACTIVATE');
+  await assert.rejects(readDriveFolder(db, admin.session, upload.id, true, { kind: 'PRACTICE', id: foreign.practice!.id }));
+  await db.user.update({ where: { id: f.reader.user.id }, data: { active: false } });
+  await assert.rejects(readDriveFolder(db, f.reader.session, upload.id));
+});
+
+test('concurrent upload activations allow one upload and one dossier per practice', options, async () => {
+  const f = await fixture('consulente', true); await transition(f, 'ACTIVATE');
+  const uploads = [await uploadFixture(f, '_upload_A'), await uploadFixture(f, '_upload_B')];
+  const commands = uploads.map(u => ({ ...u.input, commandId: randomUUID(), expectedVersion: 1, operation: 'ACTIVATE' as const }));
+  const previews = await Promise.all(commands.map(c => previewDriveFolder(db, admin.session, c)));
+  const outcomes = await Promise.allSettled(commands.map((c, i) => confirmDriveFolder(db, admin.session, c, previews[i].digest, proof())));
+  assert.equal(outcomes.filter(o => o.status === 'fulfilled').length, 1);
+  const rows = await listDriveFolders(db, admin.session, { manage: true, context: { kind: 'PRACTICE', id: f.practice!.id } });
+  assert.equal(rows.filter(r => r.state === 'ACTIVE').length, 2);
+  assert.equal(rows.filter(r => r.state === 'ACTIVE' && r.purpose === 'UPLOAD').length, 1);
 });
