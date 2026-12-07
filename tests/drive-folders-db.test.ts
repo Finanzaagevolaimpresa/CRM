@@ -5,7 +5,7 @@ import { PrismaClient, type RoleCode } from '@prisma/client';
 import { syntheticAuthority, syntheticPerson } from './selective-sharing/fixtures';
 import { assertAiOrchestratorEphemeralDatabaseIdentity } from './db/ai-orchestrator-db-test-guard';
 import { createPrivilegedStepUpToken } from '../src/lib/privileged-step-up-token';
-import { previewDriveFolder, confirmDriveFolder, settleDriveFolder, readDriveFolder, listDriveFolders, driveFolderSetup } from '../src/lib/drive-folder-library';
+import { previewDriveFolder, confirmDriveFolder, settleDriveFolder, readDriveFolder, listDriveFolders, driveFolderSetup, assertFinancialDriveFolderInTransaction } from '../src/lib/drive-folder-library';
 import { driveFolderModel, drivePracticeFolderModel, drivePracticeUploadFolderModel, type DriveFolderCommand, type DriveFolderDetails } from '../src/lib/drive-folder-contract';
 import { assignTechnical, revokeTechnical } from './technical-assignments/fixtures';
 import { readClientSharing } from '../src/lib/selective-client-access';
@@ -369,6 +369,68 @@ async function uploadFixture(f: Awaited<ReturnType<typeof fixture>>, suffix = '_
   await confirmDriveFolder(db, admin.session, input, preview.digest, proof());
   return { ...f, id: input.folderId, input, details: input.details, token: preview.digest };
 }
+
+for (const technicalOnPractice of [true, false]) {
+  test(`financial archive admission checks the same physical folder with technical audience on ${technicalOnPractice ? 'practice' : 'client'}`, options, async () => {
+    const f = await fixture(technicalOnPractice ? 'commerciale' : 'consulente'); await transition(f, 'ACTIVATE');
+    const counterpart = await syntheticPerson(db, 'Synthetic counterpart folder reader', technicalOnPractice ? 'consulente' : 'commerciale');
+    await db.userPermissionOverride.create({ data: { userId: counterpart.user.id, permission: 'drive_folders.read', allowed: true } });
+    const practice = await db.technicalPractice.create({ data: { clientId: f.client.id, title: 'Synthetic shared dossier',
+      practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: technicalOnPractice ? counterpart.user.id : f.reader.user.id, createdById: admin.user.id } });
+    const input = { ...f.input, commandId: randomUUID(), folderId: randomUUID(), expectedVersion: 0,
+      details: { ...f.details, practiceId: practice.id, people: [counterpart.user.id],
+        url: f.details.url.replace('/drive/folders/', '/drive/u/2/folders/') + '?resourcekey=synthetic_alias_key' } };
+    const preview = await previewDriveFolder(db, admin.session, input);
+    await confirmDriveFolder(db, admin.session, input, preview.digest, proof());
+    const alias = { ...f, id: input.folderId, input, details: input.details, token: preview.digest };
+    await transition(alias, 'ACTIVATE');
+    const technical = technicalOnPractice ? counterpart : f.reader;
+    assert.equal((await readDriveFolder(db, technical.session, technicalOnPractice ? alias.id : f.id)).id, technicalOnPractice ? alias.id : f.id);
+    const financialId = technicalOnPractice ? f.id : alias.id;
+    const check = () => db.$transaction(tx => assertFinancialDriveFolderInTransaction(tx, financialId));
+    await assert.rejects(check, /DENIED/);
+    // A separate physical folder remains usable. With both aliases selected
+    // only for nontechnical users the same folder also remains usable.
+    const unrelated = await fixture(); await transition(unrelated, 'ACTIVATE');
+    await db.$transaction(tx => assertFinancialDriveFolderInTransaction(tx, unrelated.id));
+    await transition(technicalOnPractice ? alias : f, 'ACTIVATE', { people: [admin.user.id] });
+    await check();
+  });
+}
+
+test('financial archive transaction serializes a concurrent technical audience change on its alias', options, async () => {
+  const f = await fixture(); await transition(f, 'ACTIVATE');
+  const technical = await syntheticPerson(db, 'Synthetic concurrent alias technician', 'consulente');
+  await db.userPermissionOverride.create({ data: { userId: technical.user.id, permission: 'drive_folders.read', allowed: true } });
+  const practice = await db.technicalPractice.create({ data: { clientId: f.client.id, title: 'Synthetic concurrent alias',
+    practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: technical.user.id, createdById: admin.user.id } });
+  const input = { ...f.input, commandId: randomUUID(), folderId: randomUUID(), expectedVersion: 0,
+    details: { ...f.details, practiceId: practice.id } };
+  const draft = await previewDriveFolder(db, admin.session, input);
+  await confirmDriveFolder(db, admin.session, input, draft.digest, proof());
+  await transition({ ...f, id: input.folderId, input, details: input.details }, 'ACTIVATE');
+  const change = { ...input, commandId: randomUUID(), expectedVersion: 2, operation: 'ACTIVATE' as const,
+    details: { ...input.details, people: [technical.user.id] } };
+  const preview = await previewDriveFolder(db, admin.session, change);
+  let release!: () => void, entered!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const admission = db.$transaction(async tx => {
+    await assertFinancialDriveFolderInTransaction(tx, f.id); entered(); await hold;
+  }, { timeout: 30000 });
+  await Promise.race([ready, admission]);
+  let settled = false;
+  const confirmation = confirmDriveFolder(db, admin.session, change, preview.digest, proof())
+    .then(value => { settled = true; return { value }; }, error => { settled = true; return { error }; });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(settled, false, 'Audience mutation must wait for the in-flight financial admission');
+  } finally { release(); await admission; }
+  const result = await confirmation;
+  if ('error' in result) throw result.error;
+  assert(result.value.confirmed);
+  await assert.rejects(db.$transaction(tx => assertFinancialDriveFolderInTransaction(tx, f.id)), /DENIED/);
+});
 
 test('distinct upload destination uses its own journal and exact assignments; revocation never grants the dossier', options, async () => {
   const f = await fixture('consulente', true), other = await syntheticPerson(db, 'Synthetic upload technician B', 'consulente');

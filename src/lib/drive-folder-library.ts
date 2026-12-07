@@ -214,10 +214,16 @@ export async function readDriveFolderInTransaction(tx: Tx, claimed: AuthSession,
 export async function assertFinancialDriveFolderInTransaction(tx: Tx, id: string) {
   await lock(tx, 'drive-folder-directory', false);
   const row = (await load(tx, id)).current, directory = await currentFolderDirectory(tx);
-  if (!row || row.audience.some(selected => {
+  if (!row) deny();
+  const folderId = parseDriveFolderLink(row.details.url).folderId;
+  // Client and practice references keep independent audiences, but financial
+  // admission concerns the shared physical destination. The directory lock
+  // also serializes this check with concurrent audience/URL changes.
+  const references = (await all(tx)).filter(reference => parseDriveFolderLink(reference.details.url).folderId === folderId);
+  if (references.some(reference => reference.audience.some(selected => {
     const person = directory.find(candidate => candidate.id === selected.id);
     return person && isTechnicalAccount(person);
-  })) deny();
+  }))) deny();
 }
 export async function driveFolderSetup(db: PrismaClient, claimed: AuthSession, id: string) {
   return transaction(db, async tx => {

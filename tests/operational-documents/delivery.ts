@@ -10,7 +10,8 @@ import { assertAiOrchestratorEphemeralDatabaseIdentity } from '../db/ai-orchestr
 import { confirmOperationalDocument, createOperationalProforma, readOperationalDocument } from '../../src/lib/operational-documents';
 import { prepareOperationalProformaEmail, readOperationalDocumentDelivery, recordOperationalProformaArchive } from '../../src/lib/operational-document-delivery';
 import { submitApprovedMessage } from '../../src/lib/approved-communications';
-import { previewDriveFolder, confirmDriveFolder } from '../../src/lib/drive-folder-library';
+import { previewDriveFolder, confirmDriveFolder, driveFolderSetup, readDriveFolder } from '../../src/lib/drive-folder-library';
+import type { DriveFolderDetails } from '../../src/lib/drive-folder-contract';
 import { readPrivateDocumentBounded } from '../../src/lib/storage';
 import { canAccessFinancialDocument } from '../../src/lib/financial-document-access';
 import { proformaGenerationDeliveryNotice, renderOperationalProformaPdf } from '../../src/lib/operational-document-pdf';
@@ -50,9 +51,10 @@ async function proforma(confirm = true, fixture = f) {
 }
 const emailInput = (row: { id: string; contentHash: string }) => ({ commandId: randomUUID(), documentId: row.id, contentHash: row.contentHash, confirmed: true,
   mailboxId, to: 'cliente-sintetico@invalid.test', subject: 'Proforma sintetica da approvare', body: 'Allegato sintetico per prova isolata, nessun invio reale.' });
-async function folder(clientId: string, people = [f.admin.user.id], technicalContentReviewed = false) {
+async function folder(clientId: string, people = [f.admin.user.id], technicalContentReviewed = false,
+  context: Partial<Pick<DriveFolderDetails, 'url' | 'practiceId'>> = {}) {
   const id = randomUUID(), details = { clientId, title: 'Archivio proforma sintetico', url: 'https://drive.google.com/drive/folders/synthetic_archive_' + id.replaceAll('-', ''),
-    people, technicalContentReviewed, expiresAt: null };
+    people, technicalContentReviewed, expiresAt: null, ...context };
   for (const [version, operation] of (['SAVE_DRAFT', 'ACTIVATE'] as const).entries()) {
     const command = { protocol: 'DRIVE_FOLDER_REFERENCE_V1', commandId: randomUUID(), folderId: id, expectedVersion: version, operation, details };
     const preview = await previewDriveFolder(db, f.admin.session, command);
@@ -110,6 +112,24 @@ test('archivio Drive richiede hash, cartella del cliente ed evidenza; il link re
   await db.userPermissionOverride.create({ data: { userId: f.technical.user.id, permission: 'drive_folders.read', allowed: true } });
   const technicalFolder = await folder(f.client.id, [f.technical.user.id], true);
   await assert.rejects(recordOperationalProformaArchive(db, f.admin.session, { ...input, folderId: technicalFolder }, clientProof(f.admin)));
+  for (const technicalOnPractice of [true, false]) {
+    const sourceId = technicalOnPractice ? folderId : technicalFolder;
+    const source = (await driveFolderSetup(db, f.admin.session, sourceId)).current!;
+    const practice = await db.technicalPractice.create({ data: { clientId: f.client.id, title: 'Pratica archivio condiviso sintetica',
+      practiceType: 'synthetic', targetEntity: 'synthetic', technicalOwnerId: f.technical.user.id, createdById: f.admin.user.id } });
+    const aliasId = await folder(f.client.id, [technicalOnPractice ? f.technical.user.id : f.admin.user.id], true,
+      { practiceId: practice.id, url: source.details.url.replace('/drive/folders/', '/drive/u/2/folders/') + '?resourcekey=synthetic_alias_key' });
+    assert.equal((await readDriveFolder(db, f.technical.session, technicalOnPractice ? aliasId : sourceId)).id, technicalOnPractice ? aliasId : sourceId);
+    const rejected = { ...input, commandId: randomUUID(), folderId: technicalOnPractice ? sourceId : aliasId };
+    await assert.rejects(recordOperationalProformaArchive(db, f.admin.session, rejected, clientProof(f.admin)), /DENIED/);
+    assert.equal(await db.adminRecordRevision.count({ where: { commandId: rejected.commandId } }), 0);
+    assert.equal((await readOperationalDocumentDelivery(db, f.admin.session, data.row.id)).archives.length, 0);
+    if (technicalOnPractice) {
+      const disableAlias = { protocol: 'DRIVE_FOLDER_REFERENCE_V1', commandId: randomUUID(), folderId: aliasId, expectedVersion: 2, operation: 'DISABLE' };
+      const aliasPreview = await previewDriveFolder(db, f.admin.session, disableAlias);
+      await confirmDriveFolder(db, f.admin.session, disableAlias, aliasPreview.digest, clientProof(f.admin));
+    }
+  }
   await recordOperationalProformaArchive(db, f.admin.session, input, clientProof(f.admin));
   assert((await recordOperationalProformaArchive(db, f.admin.session, { ...input, commandId: randomUUID() }, clientProof(f.admin))).replay);
   assert.equal((await readOperationalDocumentDelivery(db, f.admin.session, data.row.id)).archives.length, 1);
