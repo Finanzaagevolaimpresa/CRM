@@ -419,7 +419,7 @@ test('the authorized package-lock inventory is complete and deterministic', () =
   const inventory = parseNpmLockInventory(readFileSync('package-lock.json'));
   assert.equal(inventory.entryCount, 470);
   assert.equal(inventory.coordinates.size, 461);
-  assert.ok(inventory.coordinates.has(JSON.stringify(['minimatch', '11.0.8'])));
+  assert.ok(inventory.coordinates.has(JSON.stringify(['minimatch', '11.0.10'])));
   assert.ok(!inventory.coordinates.has(JSON.stringify(['minimatch', '11.0.5'])));
   assert.ok(!inventory.coordinates.has(JSON.stringify(['minimatch', '3.1.5'])));
   assert.ok(!inventory.coordinates.has(JSON.stringify(['minimatch', '10.2.6'])));

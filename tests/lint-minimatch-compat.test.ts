@@ -3,6 +3,18 @@ import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
+test('security regression: prototype options cannot poison later default matches', () => {
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { minimatch } from 'minimatch';
+    const options = JSON.parse('{"__proto__":{"nocase":true}}');
+    minimatch('FAI-CACHE-BOUNDARY.TXT', 'fai-cache-boundary.txt', options);
+    assert.equal(minimatch('FAI-CACHE-BOUNDARY.TXT', 'fai-cache-boundary.txt'), false);
+    assert.equal(minimatch('FAI-UNTOUCHED.TXT', 'fai-untouched.txt'), false);
+    assert.equal(minimatch('FAI-CACHE-BOUNDARY.TXT', 'fai-cache-boundary.txt', {nocase:true}), true);
+  `], { stdio: 'pipe', timeout: 5_000 });
+});
+
 test('security regression: escaped literal names cannot widen or suppress a match', () => {
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
@@ -50,7 +62,7 @@ test('security regression: repeated large patterns do not exhaust the bounded he
 test('the lock retains only the patched matcher and legacy lint calls use the same implementation', () => {
   const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { version: string }> };
   const matchers = Object.entries(lock.packages).filter(([path]) => path.endsWith('/minimatch'));
-  assert.equal(matchers.length, 1); assert.equal(matchers[0][1].version, '11.0.8');
+  assert.equal(matchers.length, 1); assert.equal(matchers[0][1].version, '11.0.10');
   execFileSync(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { createRequire } from 'node:module';
