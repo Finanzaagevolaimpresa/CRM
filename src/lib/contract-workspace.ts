@@ -10,7 +10,7 @@ import { bytesSha256, assertContractSimulation, verifySimulatedSignature, type C
 import { renderOperationalPdf } from './operational-document-pdf';
 import { storedDocumentSnapshot, validateDocumentAmounts } from './operational-document-contract';
 import { withSerializableTransaction } from './serializable';
-import { savePrivateDocumentFile, readPrivateDocumentBounded } from './storage';
+import { savePrivateDocumentFile, savePrivateContractValidationReport, readPrivateDocumentBounded } from './storage';
 import { currentRecordUpdateUser } from './record-update-context';
 import { lockInternalUser } from './internal-session-registry';
 import { lockCommunicationDirectory } from './communication-directory-lock';
@@ -89,22 +89,30 @@ export async function reviseContract(db: PrismaClient, actor: AuthSession, raw: 
     await data.auth.finish(); return { id: input.commandId, replay: false };
   });
 }
-async function archive(tx: Tx, input: { id: string; bytes: Uint8Array; clientId: string; actorId: string; title: string }) {
+export async function archiveContractWorkspaceFile(tx: Tx, input: { id: string; bytes: Uint8Array; clientId: string; actorId: string; title: string;
+  format?: 'PDF' | 'VALIDATION_JSON' }) {
   const checksum = bytesSha256(input.bytes);
+  const report = input.format === 'VALIDATION_JSON';
+  const fileName = report ? 'verifica-contratto.json' : 'contratto.pdf', mimeType = report ? 'application/json' : 'application/pdf';
   const existing = await tx.document.findUnique({ where: { id: input.id } });
   if (existing) {
-    if (existing.checksum !== checksum || !Buffer.from(await readPrivateDocumentBounded(existing.storagePath, 2 * 1024 * 1024)).equals(Buffer.from(input.bytes)))
+    if (existing.clientId !== input.clientId || existing.documentCategory !== 'contratto'
+      || existing.fileName !== fileName || existing.mimeType !== mimeType || existing.checksum !== checksum
+      || !Buffer.from(await readPrivateDocumentBounded(existing.storagePath, report ? 100_000 : 2 * 1024 * 1024)).equals(Buffer.from(input.bytes)))
       throw new ContractWorkflowError('INTEGRITY');
     return existing.id;
   }
-  const file = await savePrivateDocumentFile({ file: new File([new Uint8Array(input.bytes)], 'contratto.pdf', { type: 'application/pdf' }),
-    fileName: 'contratto.pdf', clientId: input.clientId, storageToken: bytesSha256(input.id) });
+  const file = report
+    ? await savePrivateContractValidationReport({ bytes: input.bytes, clientId: input.clientId, storageToken: bytesSha256(input.id) })
+    : await savePrivateDocumentFile({ file: new File([new Uint8Array(input.bytes)], fileName, { type: mimeType }),
+      fileName, clientId: input.clientId, storageToken: bytesSha256(input.id) });
   await tx.document.create({ data: { id: input.id, clientId: input.clientId, serviceArea: 'contratti', documentCategory: 'contratto',
-    type: 'contratto', title: input.title, fileName: 'contratto.pdf', mimeType: 'application/pdf', sizeBytes: file.sizeBytes,
+    type: 'contratto', title: input.title, fileName, mimeType, sizeBytes: file.sizeBytes,
     storagePath: file.storagePath, checksum, uploadedById: input.actorId, containsSensitiveData: true } });
   await tx.documentVersion.create({ data: { id: input.id + '-v1', documentId: input.id, version: 1, storagePath: file.storagePath, checksum } });
   return input.id;
 }
+const archive = archiveContractWorkspaceFile;
 async function dispatchMail(db: PrismaClient, runtime: ContractSigningRuntime, message: ContractMail) {
   // Durable intent precedes the external boundary. PENDING/UNKNOWN are never retried.
   try {

@@ -1,5 +1,7 @@
 # Invio e firma Contratti — preparazione isolata
 
+Aggiornamento del 7 dicembre2026: il servizio durevole indipendente dal fornitore prosegue in [Contratti: richieste durevoli e archivio](contracts-durable-delivery.md). Antonio ha indicato **assistenza@finanzaagevolaimpresa.it** come mittente. Le descrizioni sotto documentano la consegna PR272; il limite del solo giornale in memoria è affrontato dalla nuova qualifica PostgreSQL, senza attivare provider o migrazioni operative.
+
 Mandato `FAI-CRM-CONTRATTI-INVIO-FIRMA-20261204-R01 · v1`, fase A approvata direttamente da Antonio. Base PR271 `b4b6d3e2a1f92607b49be156e49ba431c873544a`, schema79. Le fasi B–D restano chiuse. Questa PR non attiva posta, firme o provider e non modifica il flusso Contratti già consegnato, salvo l'allineamento server delle scadenze ammesse a 1/7/30 giorni.
 
 ## Lacuna provata

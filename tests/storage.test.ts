@@ -38,6 +38,27 @@ test('accetta soltanto nomi upload con estensioni consentite', () => {
   }
 });
 
+test('contract validation reports are private exact-byte evidence, not ordinary JSON uploads', async () => {
+  const bytes = Buffer.from(JSON.stringify({ kind: 'SIMULATED_NOT_QUALIFIED', verified: true }));
+  const input = { bytes, clientId: 'contract-evidence-test', storageToken: createHash('sha256').update('report-1').digest('hex') };
+  const saved = await storage.savePrivateContractValidationReport(input);
+  assert.deepEqual(await storage.readPrivateDocument(saved.storagePath), bytes);
+  assert.deepEqual(await storage.savePrivateContractValidationReport(input), saved);
+  await assert.rejects(storage.savePrivateContractValidationReport({ ...input, bytes: Buffer.from('{"changed":true}') }));
+  assert.throws(() => storage.assertSafeUploadName('report.json'));
+  await assert.rejects(storage.savePrivateDocumentFile({ file: new File([bytes], 'report.json', { type: 'application/json' }),
+    fileName: 'report.json', clientId: input.clientId }));
+});
+
+test('generated validation reports reject traversal, invalid payloads and excessive size before storage', async () => {
+  const input = { bytes: Buffer.from('{}'), clientId: 'contract-evidence-test', storageToken: 'a'.repeat(64) };
+  for (const clientId of ['../outside', '/absolute', 'folder\\child', '..'])
+    await assert.rejects(storage.savePrivateContractValidationReport({ ...input, clientId }));
+  await assert.rejects(storage.savePrivateContractValidationReport({ ...input, storageToken: '../invalid' }));
+  for (const bytes of [Buffer.from(''), Buffer.from('not JSON'), Buffer.from('[]'), Buffer.from('null'), Buffer.alloc(100_001)])
+    await assert.rejects(storage.savePrivateContractValidationReport({ ...input, bytes }));
+});
+
 test('conserva i byte ZIP senza estrarli e rifiuta un falso archivio', async () => {
   const contents = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
   const saved = await storage.savePrivateDocumentFile({ file: new File([contents], 'archivio.zip', { type: 'application/zip' }), clientId: 'cliente-zip', fileName: 'archivio.zip' });

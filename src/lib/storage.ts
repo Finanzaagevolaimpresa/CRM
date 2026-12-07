@@ -90,6 +90,29 @@ export async function privateDocumentExists(storagePath?: string | null) {
   try { await stat(localPathFromStoragePath(storagePath)); return true; } catch { return false; }
 }
 
+/** Server-generated contract verification evidence. This does not widen the
+ * ordinary upload allowlist: JSON stays unavailable through upload routes. */
+export async function savePrivateContractValidationReport(input: { bytes: Uint8Array; clientId: string; storageToken: string }) {
+  assertLocalProvider();
+  assertStorageSegment(input.clientId, 'Client ID');
+  if (!/^[a-f0-9]{64}$/.test(input.storageToken) || !input.bytes.length || input.bytes.length > 100_000)
+    throw new Error('CONTRACT_REPORT_INVALID');
+  const bytes = Buffer.from(input.bytes);
+  try {
+    const report: unknown = JSON.parse(bytes.toString('utf8'));
+    if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error();
+  } catch { throw new Error('CONTRACT_REPORT_INVALID'); }
+  const storagePath = path.posix.join(input.clientId, 'contract-evidence', input.storageToken + '.json');
+  const target = localPathFromStoragePath(storagePath);
+  await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  try { await writeFile(target, bytes, { flag: 'wx', mode: 0o600 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST'
+      || !(await readPrivateDocumentBounded(storagePath, 100_000)).equals(bytes)) throw new Error('CONTRACT_REPORT_CHANGED');
+  }
+  return { storagePath, checksum: createHash('sha256').update(bytes).digest('hex'), sizeBytes: bytes.length };
+}
+
 /** Same approved private storage, with a genuine communication namespace. */
 export async function savePrivateCommunicationFile(input: { file: File; contextKind: string; contextId: string; id: string; fileName: string }) {
   assertLocalProvider();
