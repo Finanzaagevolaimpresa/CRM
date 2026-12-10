@@ -12,7 +12,7 @@ async function Page({ params }: { params: Promise<{ id: string }> }) {
   return <div className="space-y-5"><PageHeader title={row.title} description={row.clientName}/>
     <Link className="underline" href="/drive-folders">← Fascicoli Drive</Link>
     <p>Riferimento attivo · revisione {row.version}{row.expiresAt ? ' · scadenza ' + new Date(row.expiresAt).toLocaleString('it-IT') : ''}</p>
-    <a className="block font-bold underline" href={'/drive-folders/' + id + '/open'} target="_blank" rel="noopener noreferrer">Apri cartella Drive</a>
+    <a className="block font-bold underline" href={'/drive-folders/' + id + '/open'} target="_blank" rel="noopener noreferrer">{row.purpose === 'UPLOAD' ? 'Carica documenti in Drive' : 'Apri cartella Drive'}</a>
     <p>La cartella si apre su Google Drive, che può richiedere un accesso Google. Se non è disponibile, chiedi all’Admin di verificare il link e i permessi Google.</p>
     <p>Questo collegamento non apre altri dati CRM del cliente. La revoca CRM non ritira un link già copiato; evita di inoltrarlo a persone non autorizzate.</p>
   </div>;

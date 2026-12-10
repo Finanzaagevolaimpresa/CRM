@@ -4,7 +4,10 @@ export const driveFolderModel = 'DriveFolderReference';
 // Old applications ignore practice-scoped entries on rollback. Their journal
 // and the existing client references keep their original hashes and semantics.
 export const drivePracticeFolderModel = 'DrivePracticeFolderReference';
-export const driveFolderModels = [driveFolderModel, drivePracticeFolderModel];
+// A pre-upload reader ignores these rows, preserving the previous journal and
+// its hashes when the application is rolled back without a database restore.
+export const drivePracticeUploadFolderModel = 'DrivePracticeUploadFolderReference';
+export const driveFolderModels = [driveFolderModel, drivePracticeFolderModel, drivePracticeUploadFolderModel];
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const opaqueId = /^[A-Za-z0-9_-]{10,200}$/;
 /** A folder reference only. Never fetch a URL, follow redirects or read files. */
@@ -29,9 +32,10 @@ const link = z.string().trim().max(2048).transform((value, ctx) => {
 export const driveFolderDetails = z.object({
   clientId: id, title: z.string().trim().min(1).max(160), url: link,
   practiceId: id.optional(),
+  purpose: z.literal('UPLOAD').optional(),
   people: z.array(id).max(100).refine(ids => new Set(ids).size === ids.length),
   technicalContentReviewed: z.boolean(), expiresAt: z.string().datetime({ offset: true }).nullable(),
-}).strict();
+}).strict().refine(details => !details.purpose || !!details.practiceId, { message: 'La cartella di caricamento richiede una pratica esatta.' });
 const base = z.object({ protocol: z.literal('DRIVE_FOLDER_REFERENCE_V1'), commandId: z.string().uuid(),
   folderId: z.string().uuid(), expectedVersion: z.number().int().min(0).max(2_147_483_646) });
 export const driveFolderCommand = z.discriminatedUnion('operation', [

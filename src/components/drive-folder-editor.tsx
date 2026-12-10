@@ -62,18 +62,24 @@ export function DriveFolderEditor({ id, current: initialCurrent, people, clients
     <p>Le cartelle Drive possono essere configurate per chiunque abbia il link. Il CRM limita chi vede il riferimento qui; disabilitarlo
       non revoca un link già copiato né impedisce l’inoltro. I permessi Google restano separati e invariati.</p>
     <fieldset disabled={locked} className="space-y-4">
-      <label className="block font-bold">Cliente / account<select aria-label="Cliente / account" className={field} value={details.clientId} onChange={e => patch({ clientId: e.target.value, practiceId: undefined })}>
+      <label className="block font-bold">Cliente / account<select aria-label="Cliente / account" className={field} value={details.clientId} onChange={e => patch({ clientId: e.target.value, practiceId: undefined, purpose: current?.details.purpose })}>
         <option value="">Seleziona un cliente esistente</option>
         {details.clientId && !clients.some(c => c.id === details.clientId) && <option value={details.clientId}>Cliente non disponibile</option>}
         {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label className="block font-bold">Pratica associata<select aria-label="Pratica associata" className={field}
-        value={details.practiceId ?? ''} disabled={!!current && !current.practice} onChange={e => patch({ practiceId: e.target.value || undefined })}>
+        value={details.practiceId ?? ''} disabled={!!current && !current.practice} onChange={e => patch({ practiceId: e.target.value || undefined, ...(!e.target.value ? { purpose: undefined } : {}) })}>
         <option value="" disabled={!!current?.practice}>Fascicolo generale del cliente</option>
         {details.practiceId && !practices.some(p => p.id === details.practiceId && p.clientId === details.clientId) && <option value={details.practiceId}>Pratica non disponibile</option>}
         {practices.filter(p => p.clientId === details.clientId).map(p => <option key={p.id} value={p.id}>{p.title} · {p.id}</option>)}
       </select></label>
+      {details.practiceId && <label className="block font-bold">Uso del collegamento<select aria-label="Uso del collegamento" className={field}
+        value={details.purpose ?? 'DOSSIER'} disabled={!!current} onChange={e => patch({ purpose: e.target.value === 'UPLOAD' ? 'UPLOAD' : undefined })}>
+        <option value="DOSSIER">Fascicolo della pratica</option><option value="UPLOAD">Cartella di caricamento tecnico</option>
+      </select></label>}
       <p className="text-sm">Scegli la pratica esatta dopo aver verificato la cartella. I riferimenti generali esistenti restano separati: per una pratica crea un collegamento dedicato.
         I destinatari devono avere anche accesso corrente alla pratica. Una riassegnazione richiede la riconferma dell’associazione.</p>
+      {details.practiceId && <p className="text-sm">Se i caricamenti hanno una destinazione distinta, crea un secondo collegamento per la cartella di caricamento tecnico.
+        Verifica l’identità della sottocartella e i permessi Google dei destinatari. Il CRM non concede permessi né carica file.</p>}
       <label className="block font-bold">Titolo del fascicolo<input className={field} maxLength={160} value={details.title} onChange={e => patch({ title: e.target.value })}/></label>
       <label className="block font-bold">Link della cartella Google Drive<input className={field} type="url" maxLength={2048} value={details.url}
         onChange={e => patch({ url: e.target.value })} placeholder="https://drive.google.com/drive/folders/…"/></label>
@@ -107,6 +113,7 @@ export function DriveFolderEditor({ id, current: initialCurrent, people, clients
       <h2 className="font-bold">Conferma {proposal.command.operation === 'ACTIVATE' ? 'attivazione' : proposal.command.operation === 'SAVE_DRAFT' ? 'bozza privata' : 'disabilitazione'}</h2>
       <p>{proposal.preview.clientName} · {proposal.preview.title}</p><p className="break-all">{proposal.preview.url}</p>
       {proposal.preview.practiceTitle && <p>Pratica associata: {proposal.preview.practiceTitle}</p>}
+      {details.practiceId && <p>Uso: {details.purpose === 'UPLOAD' ? 'cartella di caricamento tecnico' : 'fascicolo della pratica'}.</p>}
       <ul>{proposal.preview.people.map(p => <li key={p.id}>{p.name} · {p.email}</li>)}</ul>
       <p>Scadenza: {proposal.preview.expiresAt ?? 'nessuna'}. Nessun accesso aggiuntivo a clienti, documenti, video o gestione.
         {proposal.command.operation !== 'ACTIVATE' && ' La cartella non sarà visibile ai destinatari nel CRM.'}</p>

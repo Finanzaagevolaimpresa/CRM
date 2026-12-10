@@ -9,7 +9,7 @@ import { canReadFolder, folderClientAvailable, folderClientMatches, resolveFolde
 import { loadActivePrivilegedStepUpKey } from './application-key-registry';
 import { isTechnicalAccount } from './technical-confidentiality';
 import { createFolderDecision, verifyFolderDecision } from './drive-folder-decision';
-import { DriveFolderError, driveFolderCommand, driveFolderModel, drivePracticeFolderModel, driveFolderModels, driveFolderSnapshot, parseDriveFolderLink,
+import { DriveFolderError, driveFolderCommand, driveFolderModel, drivePracticeFolderModel, drivePracticeUploadFolderModel, driveFolderModels, driveFolderSnapshot, parseDriveFolderLink,
   type DriveFolderCommand, type DriveFolderSnapshot } from './drive-folder-contract';
 import { driveFolderContext, folderPractice, currentFolderPractice, requireFolderContext, folderMatchesContext,
   folderContextAllowed, folderAccessDenied, mayHaveAssignedFolders, type DriveFolderContext } from './drive-folder-context';
@@ -63,10 +63,12 @@ async function all(tx: Tx) {
   for (const { recordId } of ids) { const row = (await load(tx, recordId)).current; if (row) rows.push(row); }
   return rows;
 }
-const modelOf = (row: DriveFolderSnapshot) => row.practice ? drivePracticeFolderModel : driveFolderModel;
+const detailsModel = (details: DriveFolderSnapshot['details']) => details.purpose === 'UPLOAD' ? drivePracticeUploadFolderModel
+  : details.practiceId ? drivePracticeFolderModel : driveFolderModel;
+const modelOf = (row: DriveFolderSnapshot) => detailsModel(row.details);
 async function journal(tx: Tx, auth: Authority, input: DriveFolderCommand, before: DriveFolderSnapshot | null, after: DriveFolderSnapshot | null, closing = false) {
   const operation = closing ? 'CLOSE' : before ? 'UPDATE' : 'CREATE', beforeHash = hash(before), afterHash = hash(after);
-  const model = after ? modelOf(after) : before ? modelOf(before) : 'details' in input && input.details.practiceId ? drivePracticeFolderModel : driveFolderModel;
+  const model = after ? modelOf(after) : before ? modelOf(before) : 'details' in input ? detailsModel(input.details) : driveFolderModel;
   const plain = (value: DriveFolderSnapshot | null) => value === null ? Prisma.JsonNull : JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
   await tx.adminRecordRevision.create({ data: { commandId: input.commandId, model, recordId: input.folderId,
     actorId: auth.person.id, sessionId: auth.registry.id, requestHash: hash(input), operation, beforeHash, afterHash,
@@ -84,7 +86,7 @@ async function proposal(tx: Tx, claimed: AuthSession, input: DriveFolderCommand,
   const details = 'details' in input ? input.details : current!.details;
   // Never reinterpret a pre-existing client grant as a practice grant, or widen
   // a practice reference back to a client grant. Create a separate reference.
-  if (current && Boolean(current.practice) !== Boolean(details.practiceId)) stale();
+  if (current && (Boolean(current.practice) !== Boolean(details.practiceId) || current.details.purpose !== details.purpose)) stale();
   // Moving a folder to another client, or replacing its URL, first withdraws it.
   if (input.operation === 'ACTIVATE' && (current?.details.url !== details.url || current.details.clientId !== details.clientId
     || current.details.practiceId !== details.practiceId)) stale();
@@ -95,11 +97,17 @@ async function proposal(tx: Tx, claimed: AuthSession, input: DriveFolderCommand,
     if (!folderClientAvailable(client)) throw new DriveFolderError('CLIENT_UNAVAILABLE');
     const folderId = parseDriveFolderLink(details.url).folderId;
     const references = await all(tx);
-    if (references.some(row => row.id !== input.folderId && parseDriveFolderLink(row.details.url).folderId === folderId)) {
+    // Explicitly binding the same verified client dossier to one practice is
+    // allowed. It never imports recipients or replaces the client reference.
+    // Cross-client reuse, two practices sharing a folder and duplicate upload
+    // destinations remain denied, including dormant references.
+    if (references.some(row => row.id !== input.folderId && parseDriveFolderLink(row.details.url).folderId === folderId
+      && !(row.details.clientId === details.clientId && !row.details.purpose && !details.purpose
+        && Boolean(row.details.practiceId) !== Boolean(details.practiceId)))) {
       throw new DriveFolderError('DUPLICATE');
     }
     if (input.operation === 'ACTIVATE' && details.practiceId && references.some(row => row.id !== input.folderId
-      && row.state === 'ACTIVE' && row.practice?.id === details.practiceId)) throw new DriveFolderError('PRACTICE_ALREADY_LINKED');
+      && row.state === 'ACTIVE' && row.practice?.id === details.practiceId && row.details.purpose === details.purpose)) throw new DriveFolderError('PRACTICE_ALREADY_LINKED');
   }
   const directory = await currentFolderDirectory(tx);
   // Disable must remain possible even when recipients or the client no longer exist.
@@ -174,7 +182,7 @@ function allowed(row: DriveFolderSnapshot, client: FolderClient | null, person: 
 }
 const view = (row: DriveFolderSnapshot) => ({ id: row.id, version: row.revision, state: row.state, title: row.details.title,
   clientId: row.details.clientId, clientName: row.clientName, url: row.details.url, expiresAt: row.details.expiresAt,
-  practiceId: row.practice?.id ?? null, practiceTitle: row.practice?.title ?? null });
+  practiceId: row.practice?.id ?? null, practiceTitle: row.practice?.title ?? null, purpose: row.details.purpose ?? null });
 export async function readDriveFolder(db: PrismaClient, claimed: AuthSession, id: string, manage = false, context?: DriveFolderContext) {
   if (context) driveFolderContext.parse(context);
   try { return await transaction(db, tx => readDriveFolderInTransaction(tx, claimed, id, manage, context)); }
@@ -206,10 +214,16 @@ export async function readDriveFolderInTransaction(tx: Tx, claimed: AuthSession,
 export async function assertFinancialDriveFolderInTransaction(tx: Tx, id: string) {
   await lock(tx, 'drive-folder-directory', false);
   const row = (await load(tx, id)).current, directory = await currentFolderDirectory(tx);
-  if (!row || row.audience.some(selected => {
+  if (!row) deny();
+  const folderId = parseDriveFolderLink(row.details.url).folderId;
+  // Client and practice references keep independent audiences, but financial
+  // admission concerns the shared physical destination. The directory lock
+  // also serializes this check with concurrent audience/URL changes.
+  const references = (await all(tx)).filter(reference => parseDriveFolderLink(reference.details.url).folderId === folderId);
+  if (references.some(reference => reference.audience.some(selected => {
     const person = directory.find(candidate => candidate.id === selected.id);
     return person && isTechnicalAccount(person);
-  })) deny();
+  }))) deny();
 }
 export async function driveFolderSetup(db: PrismaClient, claimed: AuthSession, id: string) {
   return transaction(db, async tx => {

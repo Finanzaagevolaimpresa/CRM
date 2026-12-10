@@ -22,8 +22,8 @@ function failure(error: unknown) {
   if (error instanceof z.ZodError) return 'Controlla cliente, titolo, link https della cartella Drive, persone e scadenza.';
   if (error instanceof DriveFolderError) {
     if (error.code === 'CONTENT_REVIEW_REQUIRED') return 'Sono selezionati tecnici: verifica cartella, sottocartelle, titolo e nome cliente. Pagamenti, contratti firmati e note riservate non possono essere esposti.';
-    if (error.code === 'DUPLICATE') return 'Questa cartella ha già un riferimento CRM, anche se disabilitato. Cercalo nella gestione e modifica quello esistente.';
-    if (error.code === 'PRACTICE_ALREADY_LINKED') return 'Questa pratica ha già una cartella attiva. Verifica e disabilita il precedente collegamento prima di sostituirlo.';
+    if (error.code === 'DUPLICATE') return 'Questa cartella ha già un riferimento incompatibile, anche se disabilitato. Il fascicolo generale può essere collegato esplicitamente a una sola pratica dello stesso cliente; clienti o pratiche diversi richiedono cartelle distinte.';
+    if (error.code === 'PRACTICE_ALREADY_LINKED') return 'Questa pratica ha già una cartella attiva per lo stesso uso. Verifica e disabilita quel collegamento prima di sostituirlo; fascicolo e caricamenti possono avere cartelle distinte.';
     if (error.code === 'CLIENT_UNAVAILABLE') return 'Il cliente non è disponibile o è sospeso. Verifica la scheda cliente; nessuna cartella è stata creata.';
     if (error.code === 'RECIPIENT_UNAVAILABLE') return 'Seleziona almeno una persona disponibile per l’attivazione. Abilita «Aprire Fascicoli Drive» nella sua scheda account prima di selezionarla; elimina eventuali destinatari non più disponibili.';
     if (error.code === 'STALE') return 'Riferimento, cliente o destinatari cambiati. Riapri la scheda corrente. Per sostituire link o cliente salva prima una bozza privata.';
