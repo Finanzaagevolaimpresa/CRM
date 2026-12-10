@@ -208,9 +208,12 @@ export async function markInternalNotificationRead(session: AuthSession, id: str
   }
   const snapshot = notificationSnapshot.parse({ id: notice.id, title: notice.title, category: notice.category,
     priority: notice.priority, date: notice.date?.toISOString() ?? null, related: notice.related, href: notice.href });
-  await prisma.internalNotificationRead.upsert({
-    where: { recipientId_notificationId: { recipientId: session.userId, notificationId: id } },
-    create: { recipientId: session.userId, notificationId: id, snapshot }, update: {},
+  // An empty-update ORM upsert can race between its read and insert. Let the
+  // existing unique constraint arbitrate concurrent clicks in one statement,
+  // preserving the first receipt and readAt on retries or a lost response.
+  await prisma.internalNotificationRead.createMany({
+    data: [{ recipientId: session.userId, notificationId: id, snapshot }],
+    skipDuplicates: true,
   });
   return notice;
 }

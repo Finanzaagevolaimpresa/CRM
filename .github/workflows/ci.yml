@@ -926,12 +926,28 @@ jobs:
       - name: Verify VNX-02 PHP runtime and syntax
         run: |
           php -r 'foreach (["curl", "intl", "json", "mbstring", "mysqli", "sodium"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "VNX02_PHP_EXTENSION_MISSING\n"); exit(1); } }'
-          find integrations/wordpress/fai-secure-lead-connector tests/php -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          find integrations/wordpress/fai-secure-lead-connector tests/php ops/wordpress-intake -type f -name '*.php' -print0 | xargs -0 -n1 php -l
 
       - name: Test VNX-02 WordPress connector
         run: |
           npm run test:wordpress-connector
           php tests/php/vnx02-wordpress-queue-mysql.test.php
+
+      - name: Test producer wrapper with retention held and real queue
+        timeout-minutes: 5
+        run: |
+          docker run --rm --network host --read-only \
+            --tmpfs /tmp:rw,nosuid,nodev --tmpfs /var/www/html:rw,nosuid,nodev \
+            --mount "type=bind,source=$PWD/ops/wordpress-intake,target=/repo/ops/wordpress-intake,readonly" \
+            --mount "type=bind,source=$PWD/tests/php,target=/repo/tests/php,readonly" \
+            --mount "type=bind,source=$PWD/integrations/wordpress/fai-secure-lead-connector,target=/repo/integrations/wordpress/fai-secure-lead-connector,readonly" \
+            --mount "type=bind,source=$PWD/tests/php/fixtures/producer-wp-load.php,target=/var/www/html/wp-load.php,readonly" \
+            --mount "type=bind,source=$PWD/tests/php/fixtures/producer-upgrade.php,target=/var/www/html/wp-admin/includes/upgrade.php,readonly" \
+            -e VNX02_MYSQL_TESTS_CONFIRMED -e VNX02_MYSQL_HOST -e VNX02_MYSQL_PORT \
+            -e VNX02_MYSQL_DATABASE -e VNX02_MYSQL_USER -e VNX02_MYSQL_PASSWORD \
+            --entrypoint /usr/local/bin/php \
+            wordpress:7.1-php8.4-apache@sha256:b8f37de278183840a09f5a4b5bf5ec9f09177a9984d2fe5cc072b4388128bd9d \
+            /repo/tests/php/wordpress-producer-wrapper.test.php
 
       - name: Package VNX-02 WordPress connector
         run: |
