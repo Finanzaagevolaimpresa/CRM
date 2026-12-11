@@ -41,6 +41,7 @@ jobs:
       LOGIN_THROTTLE_MODE: disabled
       SECURITY_HEADERS_MODE: report-only
       CONTRACT_SIGNING_SIMULATION: '1'
+      CONTRACT_REMOTE_QUALIFICATION: '1'
       CONTRACTS_BROWSER_PASSWORD: synthetic-contracts-browser-only-2026
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +69,13 @@ jobs:
           node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/contract-activation-protocol.test.ts tests/contract-workspace-policy.test.ts tests/contracts-workspace/service-db.ts tests/operational-documents/persistence.ts tests/operational-documents/delivery.ts > "$RUNNER_TEMP/contracts-evidence/database.tap"
           grep -qx '# fail 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
           grep -qx '# skipped 0' "$RUNNER_TEMP/contracts-evidence/database.tap"
+      - name: Durable contract requests, concurrency, crash and immutable archive
+        run: |
+          set -euo pipefail
+          bash scripts/contracts/qualify-remote-schema.sh
+          node --import tsx --test --test-concurrency=1 --test-reporter=tap tests/contract-remote-envelope.test.ts tests/storage.test.ts tests/contracts-workspace/remote-db.ts > "$RUNNER_TEMP/contracts-evidence/remote-database.tap"
+          grep -qx '# fail 0' "$RUNNER_TEMP/contracts-evidence/remote-database.tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/contracts-evidence/remote-database.tap"
       - name: Real isolated browser, two owners, Admin and external recipient
         run: |
           set -euo pipefail

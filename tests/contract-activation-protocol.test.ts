@@ -87,6 +87,51 @@ test('same receipt replays without another effect; reused event ID with changed 
   assert.throws(() => reduceSyntheticIntent(first.intent, { ...command, id: randomUUID(), binding: '0'.repeat(64) }, now));
 });
 
+test('PR274-R1: a terminal receipt can bind only its already-submitted operation, without an ACCEPTED event', () => {
+  for (const timeout of [false, true]) {
+    let intent = apply(fixture().intent, { type: 'SUBMIT' }).intent;
+    if (timeout) intent = apply(intent, { type: 'TIMEOUT' }).intent;
+    const proof = { ...signature(intent), operationKey: intent.key };
+    for (const patch of [{ operationKey: undefined }, { operationKey: '0'.repeat(64) }, { authenticated: false },
+      { reference: 'foreign' }, { originalSha256: '0'.repeat(64) }, { signerSetHash: '0'.repeat(64) }, { independentlyVerified: false }])
+      assert.throws(() => apply(intent, { ...proof, ...patch }));
+    const recovered = apply(intent, proof);
+    assert.equal(recovered.intent.remoteReference, 'synthetic:one');
+    assert.equal(recovered.intent.stage, 'ARCHIVE_PENDING');
+    assert.deepEqual(recovered.instructions, ['RETRIEVE_AND_ARCHIVE']);
+    assert.equal(recovered.intent.mail, 'NOT_SENT');
+    assert.throws(() => apply(recovered.intent, { ...proof, reference: 'synthetic:other' }));
+    assert.throws(() => apply(recovered.intent, { ...proof, operationKey: '0'.repeat(64) }));
+    assert.deepEqual(apply(recovered.intent, proof).instructions, []);
+  }
+  const { intent } = fixture();
+  const proof = { ...signature(intent), operationKey: intent.key };
+  assert.throws(() => apply(intent, proof));
+  assert.throws(() => apply(apply(intent, { type: 'REVOKE' }).intent, proof));
+});
+
+test('PR274-R1: cancellation learns the reference only after submission and closure; late proof cannot reopen access', () => {
+  let intent = apply(fixture().intent, { type: 'SUBMIT' }).intent;
+  intent = apply(intent, { type: 'TIMEOUT' }).intent;
+  const cancelled = { type: 'CANCELLED', reference: 'synthetic:one', operationKey: intent.key, authenticated: true };
+  assert.throws(() => apply(intent, cancelled));
+  intent = apply(intent, { type: 'REVOKE' }).intent;
+  for (const patch of [{ operationKey: undefined }, { operationKey: '0'.repeat(64) }, { authenticated: false }, { reference: 'foreign' }])
+    assert.throws(() => apply(intent, { ...cancelled, ...patch }));
+  const late = apply(intent, { ...signature(intent), operationKey: intent.key });
+  assert.equal(late.intent.localAccess, false); assert.equal(late.intent.artifact, null);
+  assert.deepEqual(late.instructions, ['MANUAL_REVIEW']);
+  for (const at of [intent, apply(intent, { type: 'TIMEOUT' }).intent]) {
+    const closed = apply(at, cancelled);
+    assert.equal(closed.intent.cancellation, 'CONFIRMED'); assert.equal(closed.intent.localAccess, false);
+    assert.equal(closed.intent.remoteReference, 'synthetic:one'); assert.deepEqual(closed.instructions, []);
+    assert.deepEqual(apply(closed.intent, cancelled).instructions, []);
+    assert.throws(() => apply(closed.intent, { ...cancelled, reference: 'synthetic:other' }));
+  }
+  const fresh = fixture().intent;
+  assert.throws(() => apply(apply(fresh, { type: 'REVOKE' }).intent, { ...cancelled, operationKey: fresh.key }));
+});
+
 test('forged, partial, reordered or invalid signature evidence never advances to archive', () => {
   const intent = waiting(fixture().intent), proof = signature(intent);
   for (const patch of [{ authenticated: false }, { independentlyVerified: false }, { originalSha256: '0'.repeat(64) },
