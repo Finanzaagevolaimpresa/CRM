@@ -319,14 +319,14 @@ async function verifyPrivacyEvidence(
       evidenceKind: 'NOTICE_ACKNOWLEDGEMENT',
       decision: 'ACKNOWLEDGED',
     },
-    {
+    ...(event.privacy.marketing.decision === 'NOT_COLLECTED' ? [] : [{
       reference: event.privacy.marketing,
       evidenceKind: 'CONSENT',
-      decision: event.privacy.marketing.decision === 'GRANTED' ? 'GRANTED' : 'DENIED',
-    },
+      decision: event.privacy.marketing.decision,
+    }]),
   ] as const;
   const submittedAt = new Date(event.occurredAt).getTime();
-  if (row.privacyEvidenceCount !== 2 || evidence.length !== 2
+  if (row.privacyEvidenceCount !== expected.length || evidence.length !== expected.length
     || !Number.isFinite(submittedAt)
     || expected.some(({ reference, evidenceKind, decision }) => {
       const receipt = evidence.find(({ purposeCode }) => purposeCode === reference.purposeCode);

@@ -5,16 +5,23 @@
 Il connettore continuo ammette il modulo 4. Il 6 resta escluso. L'inventario pubblicato
 [4, 6, 19] è un controllo separato. Non esiste un ingresso automatico per il 19.
 La bozza aggiunge un adattatore usabile solo da riga di comando su un'origine sintetica
-riservata e prove isolate. Nessun caricamento del codice tramite plugin, cron, route,
-unità o launcher. Restano invariati pacchetto 1.4.0, schema, ruoli e consumer ordinario.
+riservata e prove isolate. Nessun nuovo endpoint, launcher o attivatore. Il parser PHP e
+il contratto CRM sono modificati sul ramo. La versione installata resta fuori prova.
 
-**Il profilo a 17 campi si ferma prima della coda.** Il 18 attesta la presa visione
-dell'informativa. La specifica VNX-02 e il contratto CRM richiedono anche un campo distinto
-per la decisione marketing. Una risposta assente non consente di produrre né GRANTED né
-DENIED. Anche con i dati completi si devono validare versione dell'informativa, riferimenti
-e valori accettati. Il campo 9019 esiste soltanto nel caso sintetico positivo.
-Non aggiungerlo alle richieste storiche. Qualsiasi supporto del caso «non raccolto»
-richiede una decisione sul contratto applicativo e un nuovo riesame.
+Il primo candidato fermava il profilo a 17 campi. Ora la configurazione sintetica attesta
+esplicitamente che il modulo non raccoglie la decisione marketing. Solo in quel caso
+il messaggio canonico conserva `NOT_COLLECTED` nel campo privacy.marketing.decision.
+Il campo 18 attesta la sola presa visione per il servizio. Il registro conserva l'unica
+ricevuta documentata. Se la decisione era richiesta, l'assenza o un valore contraddittorio
+bloccano la preparazione. Il campo 9019 esiste solo nelle prove di scelte esplicite.
+Per ogni chiave reale restano da accertare modulo effettivo, data, informativa e identità.
+
+Lo schema 79 richiede due ricevute. La proposta SQL 20261227110000 in
+`ops/wordpress-intake/wp19` si applica esclusivamente alla base sintetica vuota dopo
+le 79 migrazioni. Non è registrata tra le migrazioni. Verifica il conteggio delle evidenze,
+impedisce di alterare le ammissioni e rifiuta iscrizioni e outbox provenienti dal lotto.
+Il lettore del registro controlla piano, chiavi, contenuti, ricevute ed effetti al rientro.
+Rifiuta registri parziali, incoerenti e stati ambigui. Nessun automatismo di ripetizione.
 
 ## Provenienza e limiti della proiezione
 
@@ -29,7 +36,7 @@ richiede una decisione sul contratto applicativo e un nuovo riesame.
 | 9, 10, 11, 12, 13, 15 | parti etichettate di message. La fascia di budget non diventa un importo |
 | 16, 17 | risposte finanziarie richieste nella forma sorgente, escluse dalla proiezione e dai log |
 | 18 | presa visione per il servizio, distinta dalla scelta marketing |
-| 9019 | ipotesi artificiale con rifiuto esplicito, solo per esercitare i passaggi successivi |
+| 9019 | solo prova sintetica con GRANTED o DENIED documentato |
 
 Si applicano limiti, normalizzazioni e verifica canonica di EventContract. Nessuna
 attribuzione pubblicitaria, assegnazione, modifica dei diritti o aggiornamento del Foglio.
@@ -58,9 +65,16 @@ ruoli CRM senza simulare un accesso interattivo. Un conflitto d'identità rimane
   Un PID nullo, da solo, è insufficiente. Mancanza di controllo, job, lock, figli,
   invocazioni in attesa, attività del cgroup o scadenza fermano la qualifica.
 - Nel banco gli hook del core WordPress bloccano recupero, worker cron, acquisizione e
-  salvataggio dei moduli interessati. Il doppio della procedura nativa copre pianificazione,
-  registrazione tardiva e chiamata diretta a process tramite il filtro degli argomenti.
-  La durata di 365 giorni è invariata. Nessun aggiornamento del marcatore di retention.
+  salvataggio dei moduli interessati. Il controllo esclusivo è associato a processo,
+  invocazione e piano. Prima si chiudono i nuovi ingressi, poi si attende il rilascio
+  delle richieste già ammesse. La perdita del titolare mantiene la chiusura. Nello stato
+  finale si riapre il solo filtro di presentazione dei moduli. Restano esclusi l'invio,
+  i worker ordinari, lo scarico delle code e la cancellazione. Durata invariata di 365 giorni.
+- Il vincolo segue la ricevuta e la busta canonica immutabile. Il filtro dei due
+  pianificatori precede i limiti di selezione. Iscrizione esplicita, preparazione,
+  riesame dell'origine e outbox verificano nuovamente la provenienza. Si confrontano
+  due regole attivate in momenti distinti su copie indipendenti, con una seconda origine
+  WP4 per lo stesso contatto e la risoluzione senza sovrascrittura.
 
 ## Riproduzione
 
@@ -72,19 +86,32 @@ php tests/wp19/cases.php
 python3 -B tests/wp19/bench.py
 ```
 
-La CI esegue i predicati, il mapping e gli hook in WordPress con la stessa immagine
-fissata dal job VNX-02. Il banco completo richiede le quattro immagini locali identificate
-in bench.py, senza pull o build. Verifica engine locale, impronte, schema 79 nel solo
-storage temporaneo e assenza di interfacce esterne. Usa il gateway e il consumer
-nell'immagine CRM, il connettore del checkout e il core WordPress. Non fornire dati,
-configurazioni, volumi, indirizzi di servizi o chiavi dall'esterno.
+La CI esegue predicati, mapping, hook e processi concorrenti con il core WordPress
+fissato dal job VNX-02. Il banco locale richiede le quattro immagini già presenti
+identificate in bench.py. Verifica engine locale, impronte, basi temporanee e assenza
+di interfacce esterne. Il codice CRM è quello del checkout montato in sola lettura
+sul runtime di prova. Il gateway HTTP riceve richieste firmate in memoria via pipe.
+L'immagine di supporto non è una build del candidato da rilasciare.
+
+Senza archivio il test dei job usa contatori. Per la prova completa aggiungere
+`--wpforms-archive` con il percorso locale autorizzato dell'archivio privato corrispondente
+all'impronta in bench.py. Non copiarlo nel progetto. La composizione usa i metodi WPForms
+di processo, modulo, task e builder, le funzioni Action Scheduler e wp-cron.php del core.
+Il deposito delle opzioni, il backend del pianificatore, le dipendenze del modulo, i
+transient e l'uscita verso l'utente sono sostituiti. Il controllo positivo legge solo
+conteggi su righe MySQL di 364 e 366 giorni. Nessun ID raggiunge una funzione di cancellazione.
+Il confronto dei quattro sorgenti pertinenti non certifica l'intero pacchetto commerciale.
 
 ## Limiti che impediscono il recupero
 
-La prova locale non attesta il blocco globale delle richieste già partite, la neutralizzazione
-di accessi PHP manuali, l'esecuzione di WPForms Pro completo o l'assenza di cancellazioni
-alla riapertura. Il wrapper installato e quello del ramo principale sono distinti.
-Il banco non installa nessuno dei due. Nessun passaggio al lotto reale senza evidenza
-sulla decisione marketing, verifica delle identità, blocco di tutti gli ingressi concorrenti
-e della retention, journal durevole e rientro verificato prima e dopo effetti parziali.
-Mantenere ricevute, originali, sessioni e deduplicazione. Nessun ripristino distruttivo.
+Il rientro provato è privato, senza scrittori né spedizioni, con il lettore compatibile
+e le evidenze intatte. La ripresa richiede lo stesso candidato. Dopo le prime proiezioni
+il vecchio codice con scrittori attivi non è un'opzione di ritorno. I ripristini su nuove
+basi disconnesse riguardano solo dati sintetici. Nessun ripristino distruttivo.
+
+La barriera coordina i processi del banco. Non è installata su PHP, sulle unità reali
+o sui loro launcher. La copertura dei percorsi manuali è limitata a quelli vincolati
+al controllore. Servono ancora prove sul perimetro effettivo di ciascun ingresso e
+delle versioni installate, inclusa la distinzione tra wrapper corrente e correttivo.
+Non assumere quiescenza remota. Non esiste un piano operativo implicito per applicare
+il DDL, cambiare la configurazione, recuperare il lotto o riattivare la retention.

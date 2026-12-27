@@ -146,7 +146,7 @@ final class EventContract
             'formVersion' => self::contractVersion($formConfig['form_version'] ?? null),
             'submissionId' => self::contractVersion($submissionId, 128),
         );
-        $privacy = self::privacy($fields, $formConfig['privacy'] ?? null);
+        $privacy = self::privacy($fields, $formConfig['privacy'] ?? null, self::recovery($source));
         $catalogReference = self::catalogReference($formConfig['catalog_reference'] ?? null);
         $payload = self::payload(
             $fields,
@@ -319,7 +319,7 @@ final class EventContract
             'businessCorrelationId' => self::uuid($core['businessCorrelationId'] ?? null),
             'occurredAt' => self::canonicalTimestamp($core['occurredAt'] ?? null),
             'source' => self::source($core['source'] ?? null),
-            'privacy' => self::parsedPrivacy($core['privacy'] ?? null),
+            'privacy' => self::parsedPrivacy($core['privacy'] ?? null, self::recovery(self::source($core['source']))),
             'catalogReference' => self::catalogReference($core['catalogReference'] ?? null),
             'payload' => self::parsedPayload($core['payload'] ?? null),
         );
@@ -434,7 +434,7 @@ final class EventContract
      * @param mixed                    $privacyConfig
      * @return array<string, mixed>
      */
-    private static function privacy(array $fields, mixed $privacyConfig): array
+    private static function privacy(array $fields, mixed $privacyConfig, bool $recovery): array
     {
         if (!is_array($privacyConfig) || array_is_list($privacyConfig)) {
             throw new ConnectorException(ConnectorException::PRIVACY_MAPPING_INVALID);
@@ -446,6 +446,16 @@ final class EventContract
             throw new ConnectorException(ConnectorException::PRIVACY_MAPPING_INVALID);
         }
         $serviceValue = self::fieldValue($fields, $service['field_id'] ?? null, true);
+        if ($recovery && $marketing === ['decision' => 'NOT_COLLECTED']) {
+            $ids = array_keys($fields);
+            sort($ids, SORT_NUMERIC);
+            if ($ids !== [1,2,3,5,6,7,8,9,10,11,12,13,15,16,17,18,20]
+                || ($service['field_id'] ?? null) !== 18
+                || !in_array(self::normalizeChoice($serviceValue), self::normalizedChoices($service['accepted_values'] ?? null), true)) {
+                throw new ConnectorException(ConnectorException::PRIVACY_MAPPING_INVALID);
+            }
+            return ['service' => self::privacyReference($service, 'service', 'ACKNOWLEDGED'), 'marketing' => $marketing];
+        }
         $marketingValue = self::fieldValue($fields, $marketing['field_id'] ?? null, true);
         $serviceChoice = self::normalizeChoice($serviceValue);
         $marketingChoice = self::normalizeChoice($marketingValue);
@@ -696,7 +706,20 @@ final class EventContract
     /**
      * @return array<string, mixed>
      */
-    private static function parsedPrivacy(mixed $value): array
+    private static function recovery(array $source): bool
+    {
+        if ($source['formCode'] !== 'WP19RECOVERY') {
+            return false;
+        }
+        if ($source['systemCode'] !== 'WORDPRESS'
+            || !preg_match('/\AWPFORM:19:ENTRY:[1-9][0-9]*\z/D', $source['submissionId'])
+            || !preg_match('/\Ar1\.[a-f0-9]{64}\z/D', $source['formVersion'])) {
+            throw new ConnectorException(ConnectorException::FORM_MAPPING_INVALID);
+        }
+        return true;
+    }
+
+    private static function parsedPrivacy(mixed $value, bool $recovery): array
     {
         if (!is_array($value) || array_is_list($value)) {
             throw new ConnectorException(ConnectorException::LEAD_EVENT_INVALID);
@@ -704,7 +727,9 @@ final class EventContract
         self::assertExactKeys($value, array('service', 'marketing'));
         return array(
             'service' => self::parsedPrivacyReference($value['service'] ?? null, 'service'),
-            'marketing' => self::parsedPrivacyReference($value['marketing'] ?? null, 'marketing'),
+            'marketing' => $recovery && ($value['marketing'] ?? null) === ['decision' => 'NOT_COLLECTED']
+                ? $value['marketing']
+                : self::parsedPrivacyReference($value['marketing'] ?? null, 'marketing'),
         );
     }
 

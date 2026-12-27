@@ -50,8 +50,9 @@ def require(ok, label):
 
 def run(args, data=None):
     result = sp.run(args, input=data, capture_output=True, timeout=180, check=False)
-    require(result.returncode == 0, 'process failed ' + hashlib.sha256(result.stderr).hexdigest())
-    return result.stdout.strip()
+    if result.returncode:
+        raise RuntimeError('process failed ' + hashlib.sha256(result.stderr).hexdigest())
+    return result.stdout if 'pg_dump' in args else result.stdout.strip()
 
 
 def bind(src, target):
@@ -86,6 +87,97 @@ def database(image, user, script):
         yield cid
 
 
+def restored(pg, name, later=None):
+    require(name in ('fai_crm_test', 'wp19_return'), 'fixture database')
+    prefix = ['docker', 'exec', '-i', pg]
+    def sql(database, command):
+        return run([*prefix, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-h', '/tmp',
+                    database], command.encode())
+    # A fresh database in the private namespace, never an in-place restore.
+    snapshot = run([*prefix, 'pg_dump', '-Fc', '-U', 'postgres', '-h', '/tmp', 'wp19_gate_a'])
+    if later:
+        prefix = ['docker', 'exec', '-i', later]
+    run([*prefix, 'createdb', '-U', 'postgres', '-h', '/tmp', name])
+    run([*prefix, 'pg_restore', '-e', '-U', 'postgres', '-h', '/tmp', '-d', name], snapshot)
+    if name == 'fai_crm_test':
+        sql(name, "COMMENT ON DATABASE fai_crm_test IS 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1';")
+    tables = ['Wp19RecoveryAdmission', 'BusinessInboxEvent', 'SecureLeadGatewayReceipt', 'LeadProjectionLedger',
+              'PrivacyEvidenceReceipt', 'Lead', 'User', 'UserPermissionOverride', 'InternalSession', 'Document',
+              'BusinessOutboxEvent', 'WorkflowEnrollment', 'WorkflowExecution', 'OrdinaryEmailAttempt']
+    checks = ''.join('SELECT count(*),md5(coalesce(string_agg(to_jsonb(t)::text,chr(10) ORDER BY '
+                     'to_jsonb(t)::text), $$empty$$)) FROM "' + table + '" t;' for table in tables)
+    dest = prefix
+    prefix = ['docker', 'exec', '-i', pg]
+    expected = sql('wp19_gate_a', checks)
+    prefix = dest
+    require(sql(name, checks) == expected and len(expected.splitlines()) == len(tables), 'restore mismatch')
+    checkpoint = b'24' if later else b'5' if name == 'wp19_return' else b'0'
+    require(sql(name, 'SELECT count(*) FROM "LeadProjectionLedger"') == checkpoint,
+            'wrong milestone')
+    print('PASS restored synthetic PG checkpoint', name, len(tables), 'tables', flush=True)
+
+
+def validate_reopening(pg, sql, plan):
+    root = ['docker', 'exec', '-i', sql]
+    mysql = ['--no-defaults', '--socket=/tmp/qualified.sock', '-u', 'root']
+    backup = run([*root, 'mysqldump', *mysql, '--no-tablespaces', '--single-transaction',
+                  '--skip-add-drop-table', '--set-gtid-purged=OFF', 'fai_vnx02_test'])
+    run([*root, 'mysql', *mysql, '-e', 'CREATE DATABASE wp19_return'])
+    run([*root, 'mysql', *mysql, 'wp19_return'], backup)
+    def rows(name):
+        prefix = [*root, 'mysql', *mysql, '-NB', name, '-e']
+        tables = run([*prefix, 'SHOW TABLES']).decode().splitlines()
+        queue, = [t for t in tables if t.endswith('fai_vnx02_lead_queue') and t.replace('_', '').isalnum()]
+        return run([*prefix, 'SELECT * FROM ' + queue + ' ORDER BY business_key_digest'])
+    require(rows('wp19_return') == rows('fai_vnx02_test') != b'', 'restored queue changed')
+    print('PASS restored synthetic MySQL queue', flush=True)
+    reopen(pg, ('return', 'earlier', 'restart'), plan)
+    with database(PG, 'postgres', PG_INIT) as later:
+        restored(pg, 'fai_crm_test', later)
+        reopen(later, ('later', 'restart'), plan)
+
+
+def reopen(pg, phases, plan):
+    runner = [*RUN, '--network=container:' + pg, '--tmpfs', '/run/secrets:rw,mode=1777',
+              *bind('tsconfig.json', '/app/tsconfig.json'), *bind('src', '/app/src'),
+              *bind('ops/wordpress-intake/wp19', '/app/ops/wordpress-intake/wp19'),
+              *bind('tests', '/app/tests'), '--entrypoint', 'node', CRM, '--import', 'tsx',
+              '/app/tests/wp19/reopen.mjs']
+    for phase in phases:
+        completed = sp.run([*runner, phase, 'r1.' + plan], capture_output=True, timeout=180, check=False)
+        for line in completed.stdout.decode().splitlines():
+            if line.startswith(('PASS WP19 ', 'STOP WP19 ')):
+                print(line[:180], flush=True)
+        require(completed.returncode == 0 and b'PASS WP19' in completed.stdout,
+                'reopening failed ' + hashlib.sha256(completed.stderr).hexdigest())
+
+
+def guard(proc, phase, command=None):
+    if command:
+        proc.stdin.write(command)
+        proc.stdin.flush()
+    require(proc.stdout.readline().strip() == b'OK ' + phase, 'barrier lost')
+
+
+def ages(sql):
+    return run(['docker', 'exec', sql, 'mysql', '--no-defaults', '--socket=/tmp/qualified.sock', '-u', 'root',
+                '-NB', 'fai_vnx02_test', '-e', 'SELECT * FROM synthetic_entries ORDER BY entry_id'])
+
+
+def full_composition(args, sql):
+    if len(sys.argv) == 1:
+        print('LIMIT no licensed input, lock tests only', flush=True)
+        return args
+    require(len(sys.argv) == 3 and sys.argv[1] == '--wpforms-archive', 'usage')
+    source = Path(sys.argv[2])
+    require(source.is_file() and not source.is_symlink() and source.stat().st_size == 14339342, 'archive')
+    require(hashlib.sha256(source.read_bytes()).hexdigest() ==
+            '0e3fba8ed7388c816790ff5580984cdf599b638d92d64f6ffd5ffc2a1b200db2', 'archive hash')
+    return [*('--network=container:' + sql if item == '--network=none' else item for item in args),
+            '--mount', f'type=bind,source={source.resolve()},target=/input/source.zip,readonly',
+            '-e', 'WP19_DISPOSABLE=1']
+
+
 def bench():
     require(sys.flags.optimize == 0 and not os.getenv('DOCKER_HOST') and not os.getenv('DOCKER_CONTEXT'),
             'local engine only')
@@ -105,7 +197,20 @@ def bench():
         jobs = [pool.submit(run, [*hooks, PHP, '/repo/tests/wp19/hooks.php']) for _ in range(2)]
         require(all(j.result().startswith(b'PASS scoped hook hold') for j in jobs), 'incomplete hold')
     print('PASS two isolated concurrent hook runners with modeled purge', flush=True)
+    for fault in ['abandon', 'expiry']:
+        command = 'p=/repo/tests/wp19/barrier.php; php "$p" ' + fault + '; php "$p" orphan'
+        result = run([*hooks, '--entrypoint', 'sh', PHP, '-ceu', command])
+        require(result.startswith(b'PASS orphan'), 'unsafe reopening')
+    print('PASS expiry and control loss', flush=True)
     with database(PG, 'postgres', PG_INIT) as pg, database(SQL, 'mysql', MYSQL_INIT) as sql:
+        hooks = full_composition(hooks, sql)
+        run(['docker', 'exec', '-i', sql, 'mysql', '--no-defaults', '--socket=/tmp/qualified.sock', '-u', 'root',
+             'fai_vnx02_test'], b"""CREATE TABLE synthetic_entries(entry_id INT AUTO_INCREMENT PRIMARY KEY,
+             form_id INT NOT NULL, date DATETIME NOT NULL); INSERT INTO synthetic_entries(form_id,date)
+             SELECT n, UTC_TIMESTAMP() - INTERVAL days_old DAY FROM (SELECT 4 n UNION SELECT 6 UNION SELECT 19) f
+             CROSS JOIN (SELECT 364 days_old UNION SELECT 366) d;""")
+        age_rows = ages(sql)
+        require(len(age_rows.splitlines()) == 6, 'age controls')
         # Only the empty throwaway database receives schema 79. Never mount a data directory.
         migrations = sorted((ROOT / 'prisma/migrations').glob('[0-9]*/migration.sql'))
         require(len(migrations) == 79 and migrations[-1].parent.name == '20261201160000_contract_signing_workspace',
@@ -115,8 +220,14 @@ def bench():
              '-e', 'CHECKPOINT_DISABLE=1', '--entrypoint', 'node', CRM,
              'node_modules/prisma/build/index.js', 'migrate', 'deploy'])
         print('PASS disposable schema initialized with packaged Prisma', flush=True)
+        candidate = ROOT / 'ops/wordpress-intake/wp19/20261227110000_wp19_isolated_candidate.sql'
+        run(['docker', 'exec', '-i', pg, 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1', '-h', '/tmp', '-U',
+             'postgres', 'wp19_gate_a'], candidate.read_bytes())
+        print('PASS empty fixture DDL only', hashlib.sha256(candidate.read_bytes()).hexdigest(), flush=True)
         node = [*RUN, '--network=container:' + pg, '--tmpfs', '/run/secrets:rw,mode=1777',
+                *bind('ops/wordpress-intake/wp19', '/app/ops/wordpress-intake/wp19'),
                 *bind('tsconfig.json', '/app/tsconfig.json'),
+                *bind('src', '/app/src'),
                 *bind('tests/wp19/loopback.mjs', '/app/wp19-gate.mjs'), '--entrypoint', 'node', CRM,
                 '--import', 'tsx', '/app/wp19-gate.mjs']
         php = [*RUN, '--network=container:' + sql, '--entrypoint', '/usr/local/bin/php']
@@ -127,7 +238,8 @@ def bench():
                                 ('producer-upgrade.php', 'wp-admin/includes/upgrade.php')]:
             php.extend(bind('tests/php/fixtures/' + fixture, '/var/www/html/' + target))
         php.extend([PHP, '/repo/tests/wp19/writer.php'])
-        with process(node) as crm:
+        with contextlib.ExitStack() as stack, process(node) as crm:
+            owner = None
             require(crm.stdout.readline().strip() == b'READY', 'CRM failed closed')
             # Only synthetic signed requests cross the two local pipes. Do not log request/response bytes.
             ready = time.monotonic()
@@ -143,6 +255,17 @@ def bench():
                     deadline(start, ready, time.monotonic())
                     require(msg['op'] in ('seed', 'accept', 'freeze', 'reconcile'), 'invalid operation')
                     pair = None
+                    if msg['op'] == 'freeze':
+                        require(owner is None and len(msg['approved']) == 24, 'non unique fence')
+                        plan = msg['approved'][0]['plan'].removeprefix('r1.')
+                        require(len(plan) == 64 and all(row['plan'] == 'r1.' + plan for row in msg['approved']),
+                                'manifest binding')
+                        owner = stack.enter_context(process([*hooks, PHP, '/repo/tests/wp19/barrier.php',
+                                                             'coordinator', plan]))
+                        guard(owner, b'ISOLATED')
+                    if msg['op'] != 'seed':
+                        require(owner is not None, 'no fence')
+                        guard(owner, b'ISOLATED', b'CHECK\n')
                     if msg['op'] != 'freeze':
                         attrs = json.loads(msg['body'])['idempotency']
                         pair = (attrs['keyDigest'], attrs['payloadHash'])
@@ -153,6 +276,8 @@ def bench():
                     crm.stdin.write(line)
                     crm.stdin.flush()
                     response = crm.stdout.readline()
+                    if owner:
+                        guard(owner, b'ISOLATED', b'CHECK\n')
                     require(response and response.startswith(b'{"ok":true'), 'CRM rejected operation')
                     ack = json.loads(response)
                     if msg['op'] == 'reconcile':
@@ -166,11 +291,41 @@ def bench():
                     writer.stdin.flush()
             require(uncertain is None, 'incomplete reconciliation')
             deadline(start, ready, time.monotonic())
+            guard(owner, b'ISOLATED', b'CHECK\n')
             crm.stdin.write(b'{"op":"finish"}\n')
             crm.stdin.flush()
+            for flag, copy in [(b'PRE_PROJECTION', 'fai_crm_test'), (b'PARTIAL', 'wp19_return')]:
+                require(crm.stdout.readline().strip() == flag, 'missing checkpoint')
+                if flag == b'PARTIAL':
+                    guard(owner, b'PRIVATE_RETURN', b'NEXT\n')
+                restored(pg, copy)
+                if flag == b'PARTIAL':
+                    guard(owner, b'PRIVATE_RETURN', b'CHECK\n')
+                    guard(owner, b'RESUMED', b'NEXT\n')
+                crm.stdin.write(b'CONTINUE\n')
+                crm.stdin.flush()
             report = json.loads(crm.stdout.readline())
             require(report.pop('pass', False) and all(type(v) is int for v in report.values()), 'unsafe report')
             print('PASS scoped intake', json.dumps(report, sort_keys=True), flush=True)
+            guard(owner, b'RESUMED', b'CHECK\n')
+            validate_reopening(pg, sql, plan)
+            guard(owner, b'RESUMED', b'CHECK\n')
+            owner.stdin.write(b'NEXT\n')
+            owner.stdin.flush()
+            expected = b'PASS barrier forms+cron+tasks' if len(sys.argv) > 1 else b'PASS barrier locks'
+            require(owner.stdout.readline().startswith(expected), 'release failed')
+            require(age_rows == ages(sql), 'retention changed rows')
+            print(expected.decode(), '364/366 days unchanged, 4/6/19', flush=True)
+            print('PASS owner, manifest and exclusive lease across all checkpoints', flush=True)
+        # Positive wrapper control on a different random table prefix, after closing the batch.
+        unrelated = [*php[:-2], *bind('ops/wordpress-intake/producer-worker.php',
+                                     '/repo/ops/wordpress-intake/producer-worker.php')]
+        for item in ('VNX02_MYSQL_TESTS_CONFIRMED=1', 'VNX02_MYSQL_HOST=127.0.0.1', 'VNX02_MYSQL_PORT=3306',
+                     'VNX02_MYSQL_DATABASE=fai_vnx02_test', 'VNX02_MYSQL_USER=root', 'VNX02_MYSQL_PASSWORD='):
+            unrelated.extend(['-e', item])
+        receipt = run([*unrelated, PHP, '/repo/tests/php/wordpress-producer-wrapper.test.php'])
+        require(b'zero purge/retention writes' in receipt and age_rows == ages(sql), 'wrapper regression')
+        print('PASS ordinary wrapper positive, marker and ages preserved', flush=True)
     print('PASS synthetic elapsed seconds', round(time.monotonic() - start, 2), flush=True)
 
 

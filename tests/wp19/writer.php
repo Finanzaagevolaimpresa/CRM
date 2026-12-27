@@ -58,11 +58,12 @@ $table = $prefix . 'fai_vnx02_lead_queue';
 $queue = new QueueStore(new WordPressDatabase($db));
 $config = ConnectorConfig::load();
 check19(array_keys($config->forms) === [4] && !$config->form(6) && !$config->form(19), 'CONTINUOUS_SCOPE');
-$manifest = fixtures19();
+$manifest = fixtures19(false);
 if ($child) {
-    $event = $manifest->prepare(fixture19(FIRST, true), privacy19());
     echo "READY\n";
-    if (trim((string) fgets(STDIN)) !== 'GO') { exit(3); }
+    $event = EventContract::parseAndVerify(trim((string) fgets(STDIN)));
+    check19(hash_equals($event->submissionContentDigest,
+        $manifest->prepare(fixture19(FIRST, false), privacy19(false))->submissionContentDigest), 'CHILD_SCOPE');
     echo enqueue19($queue, $event) ? "1\n" : "0\n";
     exit(0);
 }
@@ -83,7 +84,15 @@ foreach ([4, 4, 19] as $idx => $form) {
     $gateway = new GatewayClient(new Pipe19('seed', $seed->businessKeyDigest));
     $gateway->deliver($config->gatewayUrl, $config->activeKeyId, str_repeat('G', 32), $seed->body);
 }
-exchange19(['op' => 'freeze']);
+$approved = $events = [];
+foreach (range(FIRST, LAST) as $id) {
+    $event = $manifest->prepare(fixture19($id, false), privacy19(false));
+    $events[$id] = $event;
+    $approved[] = ['submission' => $event->event['source']['submissionId'],
+        'plan' => $event->event['source']['formVersion'], 'digest' => $event->businessKeyDigest,
+        'payload' => $event->event['idempotency']['payloadHash']];
+}
+exchange19(['op' => 'freeze', 'approved' => $approved]);
 $competitors = [];
 foreach ([1, 2] as $num) {
     $proc = proc_open([PHP_BINARY, __FILE__, 'competing'], [
@@ -92,7 +101,7 @@ foreach ([1, 2] as $num) {
     check19(is_resource($proc) && trim((string) fgets($pipes[1])) === 'READY', 'COMPETITOR');
     $competitors[] = [$proc, $pipes];
 }
-foreach ($competitors as [, $pipes]) { fwrite($pipes[0], "GO\n"); fclose($pipes[0]); }
+foreach ($competitors as [, $pipes]) { fwrite($pipes[0], $events[FIRST]->body . "\n"); fclose($pipes[0]); }
 $wins = [];
 foreach ($competitors as [$proc, $pipes]) {
     $wins[] = trim((string) fgets($pipes[1]));
@@ -102,14 +111,19 @@ foreach ($competitors as [$proc, $pipes]) {
 sort($wins);
 check19($wins === ['0', '1'], 'CONCURRENT_KEY');
 foreach (range(FIRST, LAST) as $id) {
-    $record = fixture19($id, true);
-    $item = $manifest->prepare($record, privacy19());
+    $record = fixture19($id, false);
+    $item = $events[$id];
     check19(enqueue19($queue, $item) === ($id !== FIRST), 'SINGLE_INSERT');
     check19(!enqueue19($queue, $item), 'DEDUP');
     if ($id === FIRST) {
         $changed = $record;
         $changed['fields'][8]['value'] = 'Altro settore di prova';
-        $conflict = fixtures19(true, $changed)->prepare($changed, privacy19());
+        rejects19(fn() => $manifest->prepare($changed, privacy19(false)), 'SOURCE_DRIFT');
+        $conflict = EventContract::create($changed['fields'], 19, $id, [
+            'form_code'=>'WP19RECOVERY', 'form_version'=>$item->event['source']['formVersion'],
+            'privacy'=>privacy19(false), 'catalog_reference'=>null,
+            'field_map'=>['firstName'=>1,'email'=>2,'phone'=>3,'interestText'=>8],
+        ]);
         rejects19(fn() => enqueue19($queue, $conflict), 'VNX02_IDEMPOTENCY_CONFLICT');
     }
     $client = new GatewayClient(new Pipe19('accept', $item->businessKeyDigest));

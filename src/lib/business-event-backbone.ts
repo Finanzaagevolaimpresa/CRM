@@ -669,6 +669,7 @@ export async function enqueueBusinessOutboxEvent(
   } catch {
     fail('BUSINESS_OUTBOX_SOURCE_INVALID');
   }
+  if (verified.event.source.formCode === 'WP19RECOVERY') fail('BUSINESS_OUTBOX_SOURCE_INVALID');
   const id = randomUUID();
   const createdAt = await databaseNow(tx);
   const recordHash = calculateOutboxHashFromVerified({

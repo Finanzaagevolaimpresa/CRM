@@ -16,6 +16,7 @@ let external = 0;
 globalThis.fetch = () => { external++; throw Error('NO_EGRESS'); };
 const load = createRequire(import.meta.url);
 const { PrismaClient } = load('@prisma/client');
+const { checkJournal, readJournal } = load('./ops/wordpress-intake/wp19/journal.ts');
 const { leadVisibilityWhere } = load('./src/lib/core-query-policy.ts');
 const { canViewLead } = load('./src/lib/access-control.ts');
 const { NextRequest } = load('next/server');
@@ -27,7 +28,7 @@ const { enqueueBusinessOutboxEvent } = load('./src/lib/business-event-backbone.t
 const { createPrismaLeadIntakeConsumerOperations, runLeadIntakeConsumer } = load('./src/lib/lead-intake-consumer.ts');
 const db = new PrismaClient();
 const signing = Buffer.alloc(32, 'G');
-const identity = Buffer.alloc(32, 'I');
+const identity = Buffer.alloc(32, 87);
 const keyId = 'synthetic-wordpress-v1';
 const keyringPath = '/run/secrets/wp19-synthetic.json';
 const identityPath = '/run/secrets/wp19-identity.json';
@@ -60,6 +61,8 @@ async function initialize() {
   await db.internalSession.create({ data: {
     userId: admin.id, tokenDigest: Buffer.alloc(32, 19), expiresAt: new Date('2099-01-01T00:00:00Z'),
   } });
+  await db.document.create({ data: { title: 'Synthetic only', fileName: 'fixture.txt', type: 'altro',
+    mimeType: 'text/plain', sizeBytes: 4, storagePath: 'wp19/fixture.txt', uploadedById: admin.id } });
   const idKey = await db.leadIdentityKeyVersion.create({ data: {
     version: 7, normalizationVersion: LEAD_NORMALIZATION_VERSION,
     keyDigest: calculateLeadIdentityKeyDigest(identity), createdById: admin.id,
@@ -156,9 +159,9 @@ async function gateway(message) {
   assert.equal(event.source.systemCode, 'WORDPRESS');
   assert.ok(seed ? !preserved && outside.has(id) : preserved && batch.has(id));
   if (!seed) {
-    assert.equal(event.source.formCode, 'SYNTHETIC_WP19');
-    assert.equal(event.source.formVersion, 'gate-a-v1');
-    assert.equal(event.privacy.marketing.decision, 'DENIED');
+    assert.equal(event.source.formCode, 'WP19RECOVERY');
+    assert.match(event.source.formVersion, /^r1\.[0-9a-f]{64}$/);
+    assert.deepEqual(event.privacy.marketing, { decision: 'NOT_COLLECTED' });
     assert.equal(event.payload.email, 'case' + id.split(':').at(-1) + '@example.invalid');
   }
   if (id === first) {
@@ -195,7 +198,7 @@ async function consume(ids) {
 
 async function main() {
   await initialize();
-  let baseline;
+  let baseline, plan;
   const input = createInterface({ input: process.stdin });
   console.log('READY');
   for await (const line of input) {
@@ -215,6 +218,18 @@ async function main() {
       reply.payload = stored.payloadHash;
       reply.receipt = row.receipt;
     } else if (stage === 'freeze') {
+      assert.deepEqual(message.approved.map(row => row.submission), [...batch]);
+      assert.equal(new Set(message.approved.map(row => row.plan)).size, 1);
+      plan = message.approved[0].plan;
+      await db.$transaction(async tx => {
+        for (const row of message.approved) {
+          await tx.$executeRawUnsafe('INSERT INTO "Wp19RecoveryAdmission" VALUES ($1,$2,$3,$4,$5)',
+            'SYNTHETIC_WORDPRESS',row.submission,row.plan,row.digest,row.payload);
+        }
+      });
+      await assert.rejects(readJournal(db, plan), /WP19_JOURNAL_INCOMPLETE/);
+      await assert.rejects(db.$executeRawUnsafe('UPDATE "Wp19RecoveryAdmission" SET plan=plan WHERE false'),
+        /WP19_IMMUTABLE_ADMISSION/);
       preserved = await preservedRows();
       assert.equal(preserved.length, 3);
       assert.ok(preserved.every(r => r.state === 'AVAILABLE' && !r.attemptCount));
@@ -226,11 +241,31 @@ async function main() {
       await assert.rejects(consume([preserved[0].id]), { code: 'ERR_ASSERTION' });
     } else if (stage === 'finish') {
       assert.equal(accepted.size, 24);
-      const ids = [...accepted.values()];
+      const { ids, rows } = await readJournal(db, plan);
+      assert.deepEqual(ids, [...accepted.values()]);
+      assert.throws(() => checkJournal(plan, rows.slice(1)), /WP19_JOURNAL_INCOMPLETE/);
+      for (const [change, denial] of [
+        [{ receipt: null }, /WP19_JOURNAL_INCOMPLETE/],
+        [{ receipt: rows[1].receipt }, /WP19_JOURNAL_INCOMPLETE/],
+        [{ payload: '0'.repeat(64) }, /WP19_JOURNAL_CONFLICT/],
+        [{ status: 'PROCESSING' }, /WP19_RECONCILE_ONLY/],
+        [{ status: 'PROCESSED' }, /WP19_RECONCILE_ONLY/],
+      ]) assert.throws(() => checkJournal(plan, [{ ...rows[0], ...change }, ...rows.slice(1)]), denial);
+      await assert.rejects(readJournal(db, 'r1.' + '0'.repeat(64)), /WP19_JOURNAL_INCOMPLETE/);
+      console.log('PRE_PROJECTION');
+      assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
       stage = 'partial';
-      assert.equal((await consume(ids.slice(0, 5))).claimed, 5);
+      for (const [phase, expected] of [['before-project', 73], ['after-project', 74]]) {
+        const child = spawnSync(process.execPath, ['--import', 'tsx', '/app/wp19-gate.mjs', phase],
+          { input: plan, timeout: 50000 });
+        assert.equal(child.status, expected);
+        assert.equal(await db.leadProjectionLedger.count(), expected === 73 ? 0 : 5);
+      }
       const before = await db.leadProjectionLedger.findMany({ orderBy: { id: 'asc' } });
       assert.equal(before.length, 5);
+      assert.deepEqual((await readJournal(db, plan)).ids, ids);
+      console.log('PARTIAL');
+      assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
       assert.deepEqual(await preservedRows(), preserved);
       assert.deepEqual(await sideEffects(), baseline);
       stage = 'resume';
@@ -241,11 +276,15 @@ async function main() {
         orderBy: { id: 'asc' } }), before);
       const ledger = await db.leadProjectionLedger.findMany({ where: { inboxEventId: { in: ids } } });
       assert.equal(ledger.length, 24);
+      assert.deepEqual((await readJournal(db, plan)).ids, ids);
       assert.equal(ledger.filter(l => l.state === 'PROJECTED_NEW').length, 23);
       assert.equal(ledger.filter(l => l.state === 'REVIEW_REQUIRED' && !l.leadId).length, 1);
       assert.equal(await db.lead.count(), 24);
       assert.equal(await db.commercialLeadInboxItem.count(), 23);
-      assert.equal(await db.lead.count({ where: { assignedToId: null, source: 'N10:WORDPRESS:SYNTHETIC_WP19:gate-a-v1' } }), 23);
+      assert.equal(await db.lead.count({ where: { assignedToId: null, source: { startsWith: 'N10:WORDPRESS:WP19RECOVERY:r1.' } } }), 23);
+      assert.equal(await db.privacyEvidenceReceipt.count({ where: { businessInboxEventId: { in: ids } } }), 24);
+      assert.equal(await db.privacyEvidenceReceipt.count({ where: { businessInboxEventId: { in: ids }, purposeCode: 'DIRECT_MARKETING' } }), 0);
+      assert.ok(ledger.every(l => l.privacyEvidenceCount === 1));
       stage = 'access';
       const fresh = await db.lead.findMany({ where: { assignedToId: null } });
       assert.equal(fresh.length, 23);
@@ -280,6 +319,13 @@ try {
     if (process.argv[2] === 'before') process.exit(71);
     await submit(message);
     process.exit(72);
+  } else if (['before-project', 'after-project'].includes(process.argv[2])) {
+    const { readFileSync } = await import('node:fs');
+    const { ids, rows } = await readJournal(db, readFileSync(0, 'utf8'));
+    for (const row of rows) accepted.set(row.submission, row.id);
+    if (process.argv[2] === 'before-project') process.exit(73);
+    assert.equal((await consume(ids.slice(0, 5))).claimed, 5);
+    process.exit(74);
   } else {
     await main();
   }

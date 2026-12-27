@@ -953,13 +953,13 @@ jobs:
         run: |
           python3 -B tests/wp19/test_control.py
           php tests/wp19/cases.php
-          docker run --rm --pull never --network none --read-only \
+          docker run --rm --pull never --network none --read-only --tmpfs /tmp:rw,mode=1777 \
             --mount "type=bind,source=$PWD/ops/wordpress-intake/wp19,target=/repo/ops/wordpress-intake/wp19,readonly" \
             --mount "type=bind,source=$PWD/tests/wp19,target=/repo/tests/wp19,readonly" \
             --mount "type=bind,source=$PWD/integrations/wordpress/fai-secure-lead-connector,target=/repo/integrations/wordpress/fai-secure-lead-connector,readonly" \
-            --entrypoint /usr/local/bin/php \
+            --entrypoint sh \
             wordpress:7.1-php8.4-apache@sha256:b8f37de278183840a09f5a4b5bf5ec9f09177a9984d2fe5cc072b4388128bd9d \
-            /repo/tests/wp19/hooks.php
+            -ec 'php /repo/tests/wp19/hooks.php && php /repo/tests/wp19/barrier.php'
 
       - name: Package VNX-02 WordPress connector
         run: |

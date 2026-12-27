@@ -6,6 +6,7 @@ import { canonicalSha256 } from './canonical-json';
 import { updateActor } from './record-updates';
 import { recordUpdatePermission, recordUpdateContext, currentRecordUpdateUser } from './record-update-context';
 import { verifiedAcquisitionEvent } from './lead-acquisition-contract';
+import { isOrdinaryAcquisition, ordinaryReceiptSource } from './wp19-recovery';
 import { assertSyntheticCatalogDatabase, CatalogV2PreparationError } from './service-catalog-v2-persistence';
 import { renderWorkflowTemplate, workflowRuleInput, type WorkflowTemplate } from './workflow-automation-contract';
 import { readAdmittedOrdinaryEmailReceipts } from './ordinary-email-receipt-reader';
@@ -58,6 +59,7 @@ export async function enrollWorkflowReceiptInTransaction(tx: Tx,
       include: { inboxEvent: { include: { leadProjectionLedger: true } } } });
     const inbox = receipt?.inboxEvent, projection = inbox?.leadProjectionLedger;
     const source = inbox ? verifiedAcquisitionEvent(inbox) : null;
+    if (source?.source.formCode === 'WP19RECOVERY') throw new Error('WORKFLOW_SOURCE_SUPPRESSED');
     if (!receipt || !inbox || inbox.state !== 'PROCESSED' || !source || !projection?.leadId
       || !['PROJECTED_NEW', 'RESOLVED_NEW', 'RESOLVED_EXISTING'].includes(projection.state)
       || projection.sourceRecordHash !== inbox.recordHash) throw new Error('WORKFLOW_IDENTITY_NOT_RESOLVED');
@@ -239,7 +241,8 @@ export async function workflowEnrollmentSourceCurrent(tx: Tx, enrollment: Source
   if (!enrollment.sourceReceiptId) return workflowSourceStillCurrent(tx, enrollment.snapshot, enrollment.sourceHash);
   const receipt = await tx.secureLeadGatewayReceipt.findUnique({ where: { id: enrollment.sourceReceiptId }, include: { inboxEvent: { include: { leadProjectionLedger: true } } } });
   const inbox = receipt?.inboxEvent, projection = inbox?.leadProjectionLedger;
-  return Boolean(inbox?.state === 'PROCESSED' && inbox.recordHash === enrollment.sourceHash && projection?.leadId === enrollment.leadId
+  return Boolean(inbox?.state === 'PROCESSED' && isOrdinaryAcquisition(inbox)
+    && inbox.recordHash === enrollment.sourceHash && projection?.leadId === enrollment.leadId
     && projection.sourceRecordHash === inbox.recordHash && ['PROJECTED_NEW', 'RESOLVED_NEW', 'RESOLVED_EXISTING'].includes(projection.state));
 }
 async function ensureWorkflowSourceCurrent(tx: Tx, enrollment: SourceEnrollment) {
@@ -472,7 +475,7 @@ export async function readSyntheticWorkflowLeadSetup(db: PrismaClient, session: 
     if (!context.canRead(auth.actor)) throw new Error('WORKFLOW_DENIED');
     const [rules, receipts, eventRules, sources] = await Promise.all([
       tx.workflowAutomation.findMany({ where: { event: 'LEAD_ACCEPTED', state: 'TEST_READY' }, select: { id: true, name: true, version: true }, orderBy: { name: 'asc' } }),
-      tx.secureLeadGatewayReceipt.findMany({ where: { inboxEvent: { leadProjectionLedger: { is: { leadId } } } },
+      tx.secureLeadGatewayReceipt.findMany({ where: { inboxEvent: { ...ordinaryReceiptSource, leadProjectionLedger: { is: { leadId } } } },
         select: { id: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 30 }),
       tx.workflowAutomation.findMany({ where: { event: { notIn: ['LEAD_ACCEPTED', 'NEWSLETTER'] }, state: 'TEST_READY' }, select: { id: true, name: true, version: true, event: true }, orderBy: { name: 'asc' } }),
       workflowSourceChoices(tx, leadId),

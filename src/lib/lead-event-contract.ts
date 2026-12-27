@@ -53,7 +53,14 @@ export interface LeadEventPrivacyReferenceV1 {
 
 export interface LeadEventPrivacyV1 {
   readonly service: LeadEventPrivacyReferenceV1;
-  readonly marketing: LeadEventPrivacyReferenceV1;
+  readonly marketing: LeadEventPrivacyReferenceV1 | {
+    readonly decision: 'NOT_COLLECTED';
+    readonly noticeCode?: never;
+    readonly noticeVersion?: never;
+    readonly purposeCode?: never;
+    readonly legalBasisCode?: never;
+    readonly evidenceKind?: never;
+  };
 }
 
 export interface LeadEventCatalogReferenceV1 {
@@ -333,17 +340,28 @@ function normalizePrivacyReference(value: unknown, kind: 'service' | 'marketing'
   return normalized;
 }
 
-function normalizePrivacy(value: unknown): LeadEventPrivacyV1 {
+export function isWp19RecoverySource(source: LeadEventSourceV1) {
+  return source.formCode === 'WP19RECOVERY' && source.systemCode === 'WORDPRESS'
+    && /^WPFORM:19:ENTRY:[1-9][0-9]*$/.test(source.submissionId) && /^r1\.[a-f0-9]{64}$/.test(source.formVersion);
+}
+
+function normalizePrivacy(value: unknown, source: LeadEventSourceV1): LeadEventPrivacyV1 {
   const privacy = readExactRecord(
     value,
     ['service', 'marketing'],
     ['service', 'marketing'],
     'LEAD_EVENT_PRIVACY_INVALID',
   );
-  return {
-    service: normalizePrivacyReference(privacy.service, 'service'),
-    marketing: normalizePrivacyReference(privacy.marketing, 'marketing'),
-  };
+  const service = normalizePrivacyReference(privacy.service, 'service');
+  if (source.formCode === 'WP19RECOVERY') {
+    if (!isWp19RecoverySource(source)) fail('LEAD_EVENT_PRIVACY_INVALID');
+    const ref = privacy.marketing;
+    if (ref && typeof ref === 'object' && 'decision' in ref && ref.decision === 'NOT_COLLECTED') {
+      readExactRecord(ref, ['decision'], ['decision'], 'LEAD_EVENT_PRIVACY_INVALID');
+      return { service, marketing: { decision: 'NOT_COLLECTED' } };
+    }
+  }
+  return { service, marketing: normalizePrivacyReference(privacy.marketing, 'marketing') };
 }
 
 function normalizeCatalogReference(value: unknown): LeadEventCatalogReferenceV1 | null {
@@ -465,6 +483,7 @@ function leadEventPayloadHash(event: Omit<LeadSubmittedEventV1, 'idempotency'>) 
 }
 
 function buildEvent(input: Record<string, unknown>): LeadSubmittedEventV1 {
+  const source = normalizeSource(input.source);
   const core = {
     schemaVersion: LEAD_EVENT_SCHEMA_VERSION,
     eventType: LEAD_EVENT_TYPE,
@@ -472,8 +491,8 @@ function buildEvent(input: Record<string, unknown>): LeadSubmittedEventV1 {
     eventId: normalizedUuid(input.eventId),
     businessCorrelationId: normalizedUuid(input.businessCorrelationId),
     occurredAt: normalizedTimestamp(input.occurredAt),
-    source: normalizeSource(input.source),
-    privacy: normalizePrivacy(input.privacy),
+    source,
+    privacy: normalizePrivacy(input.privacy, source),
     catalogReference: normalizeCatalogReference(input.catalogReference),
     payload: normalizePayload(input.payload),
   } as const;

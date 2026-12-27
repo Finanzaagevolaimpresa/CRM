@@ -1,4 +1,5 @@
 'use server';
+import { ordinaryReceiptSource } from './wp19-recovery';
 import { headers } from 'next/headers';
 import { redirect, unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
@@ -43,7 +44,7 @@ export async function runWorkflowSyntheticAction(form: FormData) {
       const receiptId = z.string().uuid().parse(form.get('receiptId'));
       // The form's route target must be the same lead bound to the receipt.
       const receipt = await prisma.secureLeadGatewayReceipt.findFirst({ where: { id: receiptId,
-        inboxEvent: { leadProjectionLedger: { is: { leadId } } } }, select: { id: true } });
+        inboxEvent: { ...ordinaryReceiptSource, leadProjectionLedger: { is: { leadId } } } }, select: { id: true } });
       if (!receipt) throw new Error('WORKFLOW_CONTEXT_MISMATCH');
       const enrolled = await enrollSyntheticWorkflowReceipt(prisma, session, { receiptId, automationId: form.get('automationId') });
       await runSyntheticWorkflowEnrollment(prisma, session, { enrollmentId: enrolled.id, now: new Date().toISOString() });

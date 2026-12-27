@@ -36,11 +36,12 @@ function fixture19(int $id, bool $explicit): array
         'date' => '2026-12-10 08:00:00', 'fields' => array_map(fn($v) => ['value' => $v], $values)];
 }
 
-function privacy19(): array
+function privacy19(bool $explicit = true): array
 {
     $p = vnx02_synthetic_config()['forms'][900001]['privacy'];
     $p['service']['field_id'] = 18;
     $p['marketing']['field_id'] = 9019;
+    if (!$explicit) { $p['marketing'] = ['decision' => 'NOT_COLLECTED']; }
     return $p;
 }
 
@@ -76,6 +77,9 @@ function cases19(): void
     $p = privacy19();
     foreach (range(FIRST, LAST) as $id) {
         rejects19(fn() => $absent->prepare(fixture19($id, false), $p), 'SEPARATE_MARKETING_EVIDENCE_MISSING');
+        $plain = $absent->prepare(fixture19($id, false), privacy19(false));
+        check19($plain->event['privacy']['marketing'] === ['decision' => 'NOT_COLLECTED'], 'ABSENCE');
+        rejects19(fn() => $positive->prepare(fixture19($id, true), privacy19(false)), 'SEPARATE_MARKETING_EVIDENCE_MISSING');
         $item = $positive->prepare(fixture19($id, true), $p);
         $data = $item->event['payload'];
         check19($item->event['source']['submissionId'] === 'WPFORM:19:ENTRY:' . $id
@@ -116,11 +120,13 @@ function cases19(): void
     rejects19(fn() => fixtures19(true, $r)->prepare($r, $p), 'VNX02_PRIVACY_MAPPING_INVALID');
     $r = $f;
     $r['fields'][9019]['value'] = 'SYNTHETIC_MARKETING_GRANTED';
+    check19(fixtures19(true, $r)->prepare($r, $p)->event['privacy']['marketing']['decision'] === 'GRANTED', 'GRANT');
+    $r['fields'][9019]['value'] = 'unknown';
     rejects19(fn() => fixtures19(true, $r)->prepare($r, $p), 'UNQUALIFIED_PROFILE');
     $p['marketing']['field_id'] = 18;
     rejects19(fn() => $positive->prepare($f, $p), 'SEPARATE_MARKETING_EVIDENCE_MISSING');
     $v4 = EventContract::create(vnx02_synthetic_fields(), 4, FIRST, vnx02_synthetic_config()['forms'][900001]);
     check19($v4->businessKeyDigest !== $positive->prepare($f, privacy19())->businessKeyDigest, 'COLLISION');
-    echo "PASS WP19 shape 24 denied before queue, separate synthetic 24 mapped, scope, drift, hold and collisions\n";
+    echo "PASS 24 NOT_COLLECTED, documented choices, missing answer denied, drift, hold and collisions\n";
 }
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) { cases19(); }

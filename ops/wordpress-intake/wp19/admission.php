@@ -27,7 +27,8 @@ final class Admission
         ]],
     ];
 
-    private function __construct(private readonly string $origin, private readonly array $rows) {}
+    private function __construct(private readonly string $origin, private readonly array $rows,
+        private readonly string $planPin) {}
 
     /** Hashes must come from the independently frozen set and admission decisions, never from a POST. */
     public static function freeze(string $origin, array $rows, string $setPin, string $planPin): self
@@ -52,7 +53,7 @@ final class Admission
             || !hash_equals($planPin, hash('sha256', implode("\n", $decisions)))) {
             throw new \RuntimeException('BATCH_DRIFT');
         }
-        return new self($origin, $rows);
+        return new self($origin, $rows, $planPin);
     }
 
     /** Source-side content binding. Never persist the input or expose the individual fingerprint. */
@@ -90,23 +91,31 @@ final class Admission
             throw new \RuntimeException('CONTACT_INVALID');
         }
 
-        // The actual form has only field 18. Do not invent a marketing answer, even DENIED.
-        $choice = $privacy['marketing']['field_id'] ?? null;
-        if (($privacy['service']['field_id'] ?? null) !== 18 || !is_int($choice) || $choice < 1
-            || in_array($choice, $ids, true) || !isset($fields[$choice]['value'])) {
-            throw new \RuntimeException('SEPARATE_MARKETING_EVIDENCE_MISSING');
-        }
-        // A hypothetical positive fixture cannot turn into authority for a live source.
         if ($this->origin !== 'https://wp19.synthetic.invalid' || PHP_SAPI !== 'cli'
-            || $choice !== 9019 || $fields[$choice]['value'] !== 'SYNTHETIC_MARKETING_DENIED') {
+            || ($privacy['service']['field_id'] ?? null) !== 18) {
             throw new \RuntimeException('UNQUALIFIED_PROFILE');
         }
+        // A missing answer on a form that did ask is never evidence of non-collection.
+        $actual = array_keys($fields);
+        sort($actual, SORT_NUMERIC);
+        if ($actual === $ids && ($privacy['marketing'] ?? null) === ['decision' => 'NOT_COLLECTED']) {
+            $decision = 'NOT_COLLECTED';
+        } elseif ($actual === [...$ids, 9019] && ($privacy['marketing']['field_id'] ?? null) === 9019
+            && !array_key_exists('decision', $privacy['marketing'])) {
+            $decision = match ($fields[9019]['value'] ?? null) {
+                'SYNTHETIC_MARKETING_GRANTED' => 'GRANTED',
+                'SYNTHETIC_MARKETING_DENIED' => 'DENIED',
+                default => throw new \RuntimeException('UNQUALIFIED_PROFILE'),
+            };
+        } else {
+            throw new \RuntimeException('SEPARATE_MARKETING_EVIDENCE_MISSING');
+        }
         $envelope = EventContract::create($fields, self::FORM, $id, [
-            'form_code' => 'SYNTHETIC_WP19', 'form_version' => 'gate-a-v1',
+            'form_code' => 'WP19RECOVERY', 'form_version' => 'r1.' . $this->planPin,
             'field_map' => self::MAP, 'privacy' => $privacy, 'catalog_reference' => null,
         ], $utc);
         $parsed = EventContract::parseAndVerify($envelope->body);
-        if ($parsed->event['privacy']['marketing']['decision'] !== 'DENIED') {
+        if ($parsed->event['privacy']['marketing']['decision'] !== $decision) {
             throw new \RuntimeException('UNQUALIFIED_DECISION');
         }
         return $parsed;

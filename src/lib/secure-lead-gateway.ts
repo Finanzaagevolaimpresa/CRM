@@ -10,6 +10,7 @@ import {
 import { environmentFeatureGateEnabled } from './application-security-policy';
 import { assertClassifiedFields } from './data-classification';
 import type { LeadSubmittedEventV1 } from './lead-event-contract';
+import { isWp19RecoverySource } from './lead-event-contract';
 import {
   assertSecureLeadGatewayTimestamp,
   digestSecureLeadGatewayKey,
@@ -540,6 +541,21 @@ export async function admitSecureLeadGatewayEvent(
       || key.version !== input.key.version
       || key.secretDigest !== input.key.secretDigest
       || !keyAcceptsRequests(key, keyNow)) fail('UNAUTHORIZED', 401);
+
+    // Admission must pre-exist the request. The public route cannot create or expand a recovery plan.
+    if (input.event.source.formCode === 'WP19RECOVERY') {
+      if (!isWp19RecoverySource(input.event.source)) fail('UNAUTHORIZED', 401);
+      const permitted = await tx.$queryRaw<{ allowed: boolean }[]>(Prisma.sql`
+        SELECT true AS allowed FROM "Wp19RecoveryAdmission"
+        WHERE "producerCode"=${key.producerCode}
+          AND "plan"=${input.event.source.formVersion}
+          AND "submission"=${input.event.source.submissionId}
+          AND "digest"=${input.event.idempotency.keyDigest}
+          AND "payload"=${input.event.idempotency.payloadHash}
+        FOR SHARE
+      `);
+      if (permitted.length !== 1 || !permitted[0].allowed) fail('UNAUTHORIZED', 401);
+    }
 
     await tx.$executeRaw(Prisma.sql`
       SELECT pg_advisory_xact_lock(hashtextextended(
