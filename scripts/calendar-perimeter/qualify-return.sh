@@ -3,7 +3,7 @@
 [[ "${BASH_SOURCE[0]}" != "$0" && "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]
 [[ "$(hostname)" != fai-crm-prod-02 && "${GITHUB_REPOSITORY:-}" == Finanzaagevolaimpresa/CRM ]]
 declare -F stop_app start_app wait_healthy >/dev/null
-[[ -d "${CALENDAR_RETURN_ARTIFACT_DIR:?}" && -d "$evidence" ]]
+[[ -d "$evidence" && "$candidate_id" == "$gate_c_id" && "$gate_r_id" != "$recovery_id" ]]
 [[ "$head" != 0eb4c878bb70d3e377572fe46fc6567a6e1c538f ]]
 [[ "$(docker inspect -f '{{.Image}}' "$app")" == "$candidate_id" ]]
 export R05_EVIDENCE_DIR="$evidence"
@@ -12,20 +12,11 @@ export CALENDAR_RETURN_CANDIDATE_COMMIT="$head" CALENDAR_RETURN_CANDIDATE_TREE="
 export CALENDAR_RETURN_CANDIDATE_IMAGE_ID="$candidate_id"
 [[ ! -e "$CALENDAR_RETURN_PRIVATE_FILE" && ! -e "$CALENDAR_RETURN_PRIVATE_FILE.artifact.json" ]]
 
-# The official previous artifact is downloaded by immutable artifact/run IDs.
-# Check its original archive bytes and receipt before Docker sees the archive.
-node --import tsx tests/personal-calendar/return-state.ts archive
-docker load --input "$CALENDAR_RETURN_ARTIFACT_DIR/release-images.tar.gz" > "$evidence/calendar-return-load.log"
-calendar_return_image='sha256:880b7e2e8f2e35b1a92b1b757e3dfabdef8a2d1a40e17df0648b1f7fe0a14f7e'
-[[ "$(docker image inspect -f '{{.Id}}' "$calendar_return_image")" == "$calendar_return_image" ]]
-[[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$calendar_return_image")" == 0eb4c878bb70d3e377572fe46fc6567a6e1c538f ]]
-[[ "$(docker image inspect -f '{{index .Config.Labels "it.finanzaagevolaimpresa.source-tree"}}' "$calendar_return_image")" == 5855bb3a84a4aba214715d9a2d27f3eea4464608 ]]
-# Loading the historical pair can reuse a historical compatibility tag. Restore
-# only these two tags owned by this qualification; image IDs remain immutable.
-docker tag "$candidate_id" "$candidate_image"
-docker tag "$recovery_id" "$recovery_image"
-[[ "$(docker image inspect -f '{{.Id}}' "$candidate_image")" == "$candidate_id" ]]
+# Explicit alternative source build. Never reinterpret or fall back to a PR264 receipt.
+verify_gate_pair
+calendar_return_image="$gate_r_id"
 [[ "$(docker image inspect -f '{{.Id}}' "$recovery_image")" == "$recovery_id" ]]
+node --import tsx tests/personal-calendar/return-state.ts alternative
 
 calendar_documents_digest() {
   docker exec -i "$app" node - <<'NODE'
@@ -72,7 +63,11 @@ calendar_return_probe candidate-before
 stop_app
 start_app "$calendar_return_image" registry controlled internal enabled
 wait_healthy
-calendar_return_probe pr264-return
+calendar_return_probe private-return
+for request in 'GET /settings/integrations/google-calendar/callback' 'POST /api/integrations/website/leads/v2' 'POST /settings/account'; do
+  read -r method path <<< "$request"
+  [[ "$(curl --cacert "$tls_cert" --silent --max-time 10 -o /dev/null -w '%{http_code}' -X "$method" "$PRACTICE_READINESS_BROWSER_ORIGIN$path")" == 423 ]]
+done
 stop_app
 start_app "$candidate_id" registry controlled internal enabled
 wait_healthy

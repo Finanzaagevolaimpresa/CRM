@@ -37,7 +37,7 @@ tar -xzf "$evidence/compatibility-source.tar.gz" -C "$source_recovery"
 sha256sum "$evidence/compatibility-source.json" "$evidence/compatibility-source.tar.gz" > "$evidence/compatibility-source.sha256"
 candidate_image="fai-crm:r05-candidate-$head"
 recovery_image="fai-crm:r05-recovery-$recovery_head"
-docker build -f "$source_candidate/Dockerfile.prod.example" --build-arg SOURCE_COMMIT="$head" --build-arg SOURCE_TREE="$tree" -t "$candidate_image" "$source_candidate"
+source scripts/pr140/build-gate-a.sh
 docker build -f "$source_recovery/Dockerfile.prod.example" --build-arg SOURCE_COMMIT="$recovery_head" --build-arg SOURCE_TREE="$recovery_tree" -t "$recovery_image" "$source_recovery"
 candidate_id="$(docker image inspect -f '{{.Id}}' "$candidate_image")"
 recovery_id="$(docker image inspect -f '{{.Id}}' "$recovery_image")"
@@ -77,7 +77,7 @@ export NODE_EXTRA_CA_CERTS="$tls_cert"
 export PR140_CI_CERT_SPKI="$(openssl x509 -in "$tls_cert" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)"
 printf '::add-mask::%s\n' "$db_password" "$password" "$secret"
 docker run -d --name "$pg" --network "$prefix" --network-alias postgres --label fai.synthetic=r05 \
-  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$db_password" -e POSTGRES_DB=fai_crm_test postgres:16 >/dev/null
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD="$db_password" -e POSTGRES_DB=fai_crm_test --pull=never "$gate_pg" >/dev/null
 for attempt in $(seq 1 60); do
   # The temporary init server accepts Unix sockets before the final TCP listener exists.
   if docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres -d fai_crm_test >/dev/null 2>&1; then break; fi
@@ -124,7 +124,12 @@ pg_started="$(docker inspect -f '{{.State.StartedAt}}' "$pg")"
 start_app() {
   local image="$1" session_mode="$2" engagement_mode="$3" feature_mode="$4"
   local calendar_mode="${5:-disabled}" integrations=false
-  local calendar_args=()
+  local calendar_args=() database_options='?schema=public' document_mode=rw
+  if [[ "$image" == "$gate_r_id" ]]; then
+    [[ "$calendar_mode" == enabled && "$session_mode" == registry ]]
+    database_options+='&options=-c%20role%3Dpg_read_all_data%20-c%20default_transaction_read_only%3Don'
+    document_mode=ro
+  fi
   if [[ "$calendar_mode" == enabled ]]; then
     [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "$(hostname)" != fai-crm-prod-02 ]]
     integrations=true
@@ -136,9 +141,9 @@ start_app() {
       -e GOOGLE_CALENDAR_TOKEN_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=)
   else [[ "$calendar_mode" == disabled ]]; fi
   docker run -d --name "$app" --network "$prefix" --label fai.synthetic=r05 \
-    -v "$prefix-documents:/var/lib/fai-crm/documents" \
+    -v "$prefix-documents:/var/lib/fai-crm/documents:$document_mode" \
     -e LOCAL_DOCUMENT_STORAGE_ROOT=/var/lib/fai-crm/documents \
-    -e DATABASE_URL="postgresql://postgres:$db_password@postgres:5432/fai_crm_test?schema=public" \
+    -e DATABASE_URL="postgresql://postgres:$db_password@postgres:5432/fai_crm_test$database_options" \
     -e APP_ENV=production -e NODE_ENV=production -e AUTH_SECRET="$secret" -e AUTH_COOKIE_NAME="$AUTH_COOKIE_NAME" \
     -e APP_ORIGIN="$PRACTICE_READINESS_BROWSER_ORIGIN" -e INTERNAL_SESSION_MODE="$session_mode" \
     -e __NEXT_PRIVATE_ORIGIN=http://127.0.0.1:3000 \
@@ -313,9 +318,10 @@ run_browser resume-shared-recovery tests/pr140-release/playwright.config.ts shar
 node --import tsx tests/pr140-release/state.ts footprint "$evidence/after-resume.json"
 cmp "$evidence/before-recovery.json" "$evidence/after-resume.json"
 [[ "$(docker inspect -f '{{.State.StartedAt}}' "$pg")" == "$pg_started" ]]
-# Load the already qualified PR264 artifact and prove live-session continuity
-# across candidate -> exact previous image -> candidate, without revocation.
+# A distinct cycle with live sessions, followed by the finite WP19 batch on fresh isolated storage.
 source scripts/calendar-perimeter/qualify-return.sh
+stop_app
+python3 -B tests/wp19/return_ci.py
 
 docker save "$candidate_image" "$recovery_image" | gzip -1 > "$evidence/release-images.tar.gz"
 bundle_sha="$(sha256sum "$evidence/release-images.tar.gz" | cut -d ' ' -f1)"

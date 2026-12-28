@@ -1,4 +1,4 @@
-"""MSI only. Disposable fixtures, pinned local images, no external traffic or host databases."""
+"""Disposable fixtures. MSI pins or the verified PR140 run, never external traffic or host databases."""
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -87,6 +87,25 @@ def database(image, user, script):
         yield cid
 
 
+def pg_inventory(query, database):
+    # Hash every row in stable order, including empty tables. A count alone misses updates.
+    names = query(database, """SELECT tablename FROM pg_tables
+        WHERE schemaname='public' ORDER BY tablename COLLATE "C" """).decode().splitlines()
+    require(len(names) >= 205 and all(n.replace('_', '').isalnum() for n in names)
+            and {'Wp19RecoveryAdmission', 'LeadProjectionLedger', '_prisma_migrations'} <= set(names),
+            'table inventory')
+    series = query(database, """SELECT sequencename FROM pg_sequences
+        WHERE schemaname='public' ORDER BY sequencename COLLATE "C" """).decode().splitlines()
+    require(all(n.replace('_', '').isalnum() for n in series), 'sequence inventory')
+    statements = [f"""SELECT count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(t)::text,
+        chr(10) ORDER BY to_jsonb(t)::text COLLATE "C"), ''),'UTF8')),'hex') FROM "{n}" t;""" for n in names]
+    statements.extend(f'SELECT last_value,is_called FROM "{n}";' for n in series)
+    raw = query(database, "BEGIN READ ONLY; SET LOCAL TIME ZONE 'UTC';" + ''.join(statements) + 'COMMIT;')
+    require(len(raw.splitlines()) == len(statements), 'incomplete inventory')
+    return {'tables': len(names), 'sequences': len(series),
+            'sha256': hashlib.sha256(json.dumps([names, series]).encode() + b'\0' + raw).hexdigest()}
+
+
 def restored(pg, name, later=None):
     require(name in ('fai_crm_test', 'wp19_return'), 'fixture database')
     prefix = ['docker', 'exec', '-i', pg]
@@ -101,20 +120,15 @@ def restored(pg, name, later=None):
     run([*prefix, 'pg_restore', '-e', '-U', 'postgres', '-h', '/tmp', '-d', name], snapshot)
     if name == 'fai_crm_test':
         sql(name, "COMMENT ON DATABASE fai_crm_test IS 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1';")
-    tables = ['Wp19RecoveryAdmission', 'BusinessInboxEvent', 'SecureLeadGatewayReceipt', 'LeadProjectionLedger',
-              'PrivacyEvidenceReceipt', 'Lead', 'User', 'UserPermissionOverride', 'InternalSession', 'Document',
-              'BusinessOutboxEvent', 'WorkflowEnrollment', 'WorkflowExecution', 'OrdinaryEmailAttempt']
-    checks = ''.join('SELECT count(*),md5(coalesce(string_agg(to_jsonb(t)::text,chr(10) ORDER BY '
-                     'to_jsonb(t)::text), $$empty$$)) FROM "' + table + '" t;' for table in tables)
     dest = prefix
     prefix = ['docker', 'exec', '-i', pg]
-    expected = sql('wp19_gate_a', checks)
+    expected = pg_inventory(sql, 'wp19_gate_a')
     prefix = dest
-    require(sql(name, checks) == expected and len(expected.splitlines()) == len(tables), 'restore mismatch')
+    require(pg_inventory(sql, name) == expected, 'restore mismatch')
     checkpoint = b'24' if later else b'5' if name == 'wp19_return' else b'0'
     require(sql(name, 'SELECT count(*) FROM "LeadProjectionLedger"') == checkpoint,
             'wrong milestone')
-    print('PASS restored synthetic PG checkpoint', name, len(tables), 'tables', flush=True)
+    print('PASS restored synthetic PG checkpoint', name, expected, flush=True)
 
 
 def validate_reopening(pg, sql, plan):
@@ -128,8 +142,9 @@ def validate_reopening(pg, sql, plan):
         prefix = [*root, 'mysql', *mysql, '-NB', name, '-e']
         tables = run([*prefix, 'SHOW TABLES']).decode().splitlines()
         queue, = [t for t in tables if t.endswith('fai_vnx02_lead_queue') and t.replace('_', '').isalnum()]
-        return run([*prefix, 'SELECT * FROM ' + queue + ' ORDER BY business_key_digest'])
-    require(rows('wp19_return') == rows('fai_vnx02_test') != b'', 'restored queue changed')
+        require(queue and all(t.replace('_', '').isalnum() for t in tables), 'queue inventory')
+        return {t: sorted(run([*prefix, 'SELECT * FROM ' + t]).splitlines()) for t in tables}
+    require(rows('wp19_return') == rows('fai_vnx02_test'), 'restored storage changed')
     print('PASS restored synthetic MySQL queue', flush=True)
     reopen(pg, ('return', 'earlier', 'restart'), plan)
     with database(PG, 'postgres', PG_INIT) as later:
@@ -178,7 +193,7 @@ def full_composition(args, sql):
             '-e', 'WP19_DISPOSABLE=1']
 
 
-def bench():
+def bench(cycle=None):
     require(sys.flags.optimize == 0 and not os.getenv('DOCKER_HOST') and not os.getenv('DOCKER_CONTEXT'),
             'local engine only')
     endpoint = run(['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
@@ -238,6 +253,13 @@ def bench():
                                 ('producer-upgrade.php', 'wp-admin/includes/upgrade.php')]:
             php.extend(bind('tests/php/fixtures/' + fixture, '/var/www/html/' + target))
         php.extend([PHP, '/repo/tests/wp19/writer.php'])
+        writer_name = 'wp19-synthetic-' + secrets.token_hex(8)
+        if cycle:
+            # Run the packaged source, not a bind-mounted replacement.
+            node = [*RUN, '--network=container:' + pg, '--tmpfs', '/run/secrets:rw,mode=1777',
+                    '--name', writer_name, '-e', 'WP19_PRIVATE_CYCLE=1',
+                    *bind('tests/wp19/loopback.mjs', '/app/wp19-gate.mjs'), '--entrypoint', 'node', CRM,
+                    '--import', 'tsx', '/app/wp19-gate.mjs']
         with contextlib.ExitStack() as stack, process(node) as crm:
             owner = None
             require(crm.stdout.readline().strip() == b'READY', 'CRM failed closed')
@@ -299,6 +321,11 @@ def bench():
                 if flag == b'PARTIAL':
                     guard(owner, b'PRIVATE_RETURN', b'NEXT\n')
                 restored(pg, copy)
+                if cycle:
+                    phase = b'PRIVATE_RETURN' if flag == b'PARTIAL' else b'ISOLATED'
+                    guard(owner, phase, b'CHECK\n')
+                    cycle(pg, sql, 'r1.' + plan, 5 if flag == b'PARTIAL' else 0, writer_name)
+                    guard(owner, phase, b'CHECK\n')
                 if flag == b'PARTIAL':
                     guard(owner, b'PRIVATE_RETURN', b'CHECK\n')
                     guard(owner, b'RESUMED', b'NEXT\n')
@@ -308,6 +335,14 @@ def bench():
             require(report.pop('pass', False) and all(type(v) is int for v in report.values()), 'unsafe report')
             print('PASS scoped intake', json.dumps(report, sort_keys=True), flush=True)
             guard(owner, b'RESUMED', b'CHECK\n')
+            if cycle:
+                crm.stdin.close()
+                require(crm.wait(timeout=45) == 0 and report['unchangedTables'] >= 86, 'unfinished intake')
+                require(report['receipts'] == 24 and report['new'] == 23 and report['review'] == 1
+                        and report['unaffected'] == 3 and report['deferred'] == report['external'] == 0,
+                        'incomplete suppression or identity proof')
+                cycle(pg, sql, 'r1.' + plan, 24, None)
+                guard(owner, b'RESUMED', b'CHECK\n')
             validate_reopening(pg, sql, plan)
             guard(owner, b'RESUMED', b'CHECK\n')
             owner.stdin.write(b'NEXT\n')

@@ -115,3 +115,40 @@ al controllore. Servono ancora prove sul perimetro effettivo di ciascun ingresso
 delle versioni installate, inclusa la distinzione tra wrapper corrente e correttivo.
 Non assumere quiescenza remota. Non esiste un piano operativo implicito per applicare
 il DDL, cambiare la configurazione, recuperare il lotto o riattivare la retention.
+
+## PR277 · base privata di prova del 28 dicembre
+
+Il job PR140 costruisce C dal commit della PR e R dalla base Git
+`03a721667efddb65cce2a9f37f80b37be018642f`. La prova storica PR264 resta
+**non eseguita per archivio indisponibile**. Il lettore `archive` rimane legato ai pin
+storici. Il percorso `alternative` richiede il contratto distinto
+`CI_ALTERNATIVE_SOURCE_BUILD_GATE_A` e la ricevuta dello stesso tentativo. Il vecchio
+esito negativo rimane valido per i suoi byte.
+
+| Oggetto | Necessità | Verifica |
+|---|---|---|
+| Workflow PR140 e `scripts/pr140/build-gate-a.sh` | Costruire sul runner e conservare la coppia | Checkout esatto, audit delle due composizioni, archivi e ricevute locali prima del caricamento, rilettura delle immagini |
+| `scripts/pr140/gate_a.py` | Limitare la derivazione a otto file | Oggetti Git fissati, intero diff e tree R `3f909e0a3fc023cb651820e59a67e2ecbc22a701`, distinta dei livelli e delle configurazioni |
+| `scripts/pr140/qualify-release.sh` | Mantenere il collaudo R05 e aggiungere i due cicli sulla coppia privata | Regressioni PR140 invariate, continuità con sessioni vive, poi banco WP19 separato |
+| `scripts/calendar-perimeter/qualify-return.sh`, `tests/personal-calendar/return-state.ts` | Sostituire il solo confronto fisico con l'archivio scaduto | Distinzione delle ricevute, stessa identità di DB, cookie, ruoli, segreti sintetici, documenti e dinieghi durante il ritorno |
+| `tests/wp19/bench.py`, `tests/wp19/loopback.mjs` | Rendere osservabili le pause del consumer | Disconnessione, inventario completo di tabelle e sequenze, inclusi i controlli separati sulle 86 tabelle, ripristini su destinazioni nuove |
+| `tests/wp19/return_ci.py` | Verificare a 0, 5 e 24 proiezioni | Nove istanze, confronto prima e dopo ciascun passaggio, rifiuto delle scritture, ripresa 5+19+0, nessun invio o accodamento del lotto |
+| `tests/wp19/test_gate_a.py` | Arrestare prima degli effetti in caso di incertezza | Provenienza incompleta, archivio errato, rimozione di guardie, istanze scambiate, blocchi o risposta di arresto persa |
+
+La derivazione riusa il lock con le sei correzioni semver e cinque componenti
+esatti del candidato. `lead-event-contract` riconosce la provenienza, `privacy-evidence`
+preserva la mancata raccolta del consenso, `business-event-backbone` e
+`lead-duplicate-resolution` mantengono le protezioni sugli effetti e
+`journal.ts` legge il piano vincolato e le ricevute. Solo R modifica in memoria
+di build `middleware.ts` e `instrumentation.ts` per limitare le rotte e richiedere
+la modalità privata, il registro sessioni, il ruolo PostgreSQL di lettura e
+transazioni di sola lettura. I documenti sono montati in sola lettura. I lettori Drive
+e le regole su assegnazioni, contratti e originali restano quelli della base.
+
+Il banco WP19 riceve le 79 migrazioni intatte più la sola proposta isolata con
+SHA-256 `471f21cf6f4c1b4921b8462bab33755e96543adc4c07e32cb51a018d9283f522`.
+La CI usa il connettore su dipendenze simulate. Il pacchetto commerciale WPForms
+resta fuori dalla CI. Le prove precedenti su componenti invariati vanno citate
+separatamente con impronte e limiti. In caso di errore il banco resta isolato,
+senza ripresa automatica. Il sigillo del build precede il collaudo e non lo certifica.
+Il Gate B resta chiuso anche in caso di esito positivo.

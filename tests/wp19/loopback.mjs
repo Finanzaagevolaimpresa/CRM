@@ -58,6 +58,12 @@ async function initialize() {
   const admin = await db.user.create({ data: {
     email: 'admin@wp19.invalid', name: 'Synthetic', passwordHash: 'no-login', role: 'admin',
   } });
+  if (process.env.WP19_PRIVATE_CYCLE === '1') {
+    // The packaged app requires explicit activation evidence before a live session can survive a restart.
+    await db.auditLog.create({ data: { actorId: admin.id, event: 'internal_session_registry_continuity',
+      entityType: 'InternalSessionRegistry', entityId: 'registry',
+      after: { enabled: true, version: 1, mode: 'registry', synthetic: true } } });
+  }
   await db.internalSession.create({ data: {
     userId: admin.id, tokenDigest: Buffer.alloc(32, 19), expiresAt: new Date('2099-01-01T00:00:00Z'),
   } });
@@ -252,6 +258,7 @@ async function main() {
         [{ status: 'PROCESSED' }, /WP19_RECONCILE_ONLY/],
       ]) assert.throws(() => checkJournal(plan, [{ ...rows[0], ...change }, ...rows.slice(1)]), denial);
       await assert.rejects(readJournal(db, 'r1.' + '0'.repeat(64)), /WP19_JOURNAL_INCOMPLETE/);
+      await db.$disconnect();
       console.log('PRE_PROJECTION');
       assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
       stage = 'partial';
@@ -264,6 +271,7 @@ async function main() {
       const before = await db.leadProjectionLedger.findMany({ orderBy: { id: 'asc' } });
       assert.equal(before.length, 5);
       assert.deepEqual((await readJournal(db, plan)).ids, ids);
+      await db.$disconnect();
       console.log('PARTIAL');
       assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
       assert.deepEqual(await preservedRows(), preserved);
