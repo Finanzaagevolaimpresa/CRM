@@ -11,7 +11,7 @@ import tempfile
 
 BASE = '03a721667efddb65cce2a9f37f80b37be018642f'
 TREE = '5cc00871dbe93caf0dbf33d52477a4f67ce4f919'
-RETURN_TREE = '3f909e0a3fc023cb651820e59a67e2ecbc22a701'
+RETURN_TREE = '26d6d3b4ba5a1de8e1b726fd22bb524652ff7682'
 START = '3423b545ce510fc1881ce4d24ed2048c17a0913b'
 DDL = 'ops/wordpress-intake/wp19/20261227110000_wp19_isolated_candidate.sql'
 SQL = '471f21cf6f4c1b4921b8462bab33755e96543adc4c07e32cb51a018d9283f522'
@@ -21,14 +21,8 @@ NODE = 'node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843
 POSTGRES = 'postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685'
 MYSQL = 'mysql:8.4@sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb'
 WP = 'wordpress:7.1-php8.4-apache@sha256:b8f37de278183840a09f5a4b5bf5ec9f09177a9984d2fe5cc072b4388128bd9d'
-REUSE = {
-    'package-lock.json': '80ff9b98ea1bf1f8dcbe0adb88e5f22840387188',
-    'src/lib/lead-event-contract.ts': '79890dee0bcf4de01570b8ba4bb6c19969758f40',
-    'src/lib/privacy-evidence.ts': 'b6d7cc5c091cd1a6bbdf4bf4bf0e59ad6e72b645',
-    'src/lib/lead-duplicate-resolution.ts': '5383d009aa35c5d565bce473491c1eb8979539dc',
-    'src/lib/business-event-backbone.ts': '9ec3f05470e2b3d2cdc65cfa8d73a420c79469d7',
-    'ops/wordpress-intake/wp19/journal.ts': '6efd03e410b110b13933867688be62266bde9d73',
-}
+INVENTORY = 'tests/wp19/private-return-inputs.json'
+INVENTORY_SHA = 'daab93d31236a2902d7c88ea2a7fa69383c69da0599468c51d7973703f63c2d8'
 DOCKERFILE = 'Dockerfile.prod.example'
 RECIPE = 'scripts/pr140/gate_a.py'
 ARCHIVE = 'gate-a-images.tar.gz'
@@ -77,6 +71,11 @@ def unique(text, source, replacement):
     return text.replace(source, replacement)
 
 
+def inputs(raw):
+    need(sha(raw) == INVENTORY_SHA, 'INVENTORY')
+    return json.loads(raw)
+
+
 def private_sources():
     middleware = blob(BASE, 'src/middleware.ts').decode()
     marker = '  const { pathname } = request.nextUrl;\n'
@@ -86,7 +85,19 @@ def private_sources():
     middleware = middleware.split(marker)[0] + "export const config = { matcher: ['/:path*'] };\n"
     instrumentation = blob(BASE, 'src/instrumentation.ts').decode()
     marker = '    if (internalSessionMode() === "registry")'
-    return {'src/middleware.ts': middleware.encode(),
+    # Notification counts acquire FOR SHARE even on a GET and the browser starts a poll.
+    # Suspend both in the private shell instead of changing any principal/session lock.
+    layout = blob(BASE, 'src/app/layout.tsx').decode()
+    for prefix in ('import { getInternalNotificationCount }', 'import { LiveNotifications,',
+                   '<LiveNotifications ', '</LiveNotifications>', '<Link href="/notifications"'):
+        line, = [v for v in layout.splitlines(keepends=True) if v.lstrip().startswith(prefix)]
+        layout = unique(layout, line, '')
+    layout = unique(layout, '  const notificationCount = session\n    ? await getInternalNotificationCount(session)\n    : 0;\n', '')
+    layout = unique(layout, ' notificationCount={notificationCount}', '')
+    layout = unique(layout, '<body>', '<body data-fai-private-return="readonly">')
+    layout = unique(layout, 'Area operativa riservata', 'Rientro privato · sola lettura')
+    need('getSession()' in layout and 'getEffectivePermissions(session)' in layout, 'ACCOUNT_READERS')
+    return {'src/middleware.ts': middleware.encode(), 'src/app/layout.tsx': layout.encode(),
             'src/instrumentation.ts': unique(instrumentation, marker, READONLY + marker).encode()}
 
 
@@ -111,11 +122,12 @@ def derive(head, tmp):
     migrations = git('ls-tree', '-r', '--name-only', head, '--', 'prisma/migrations').splitlines()
     need(len([p for p in migrations if p.endswith('/migration.sql')]) == 79, 'PREFIX')
     # The lock blob is the six reviewed substitutions, never an arbitrary lock from the PR.
-    for path, oid in REUSE.items():
+    reuse = inputs(blob(head, INVENTORY))
+    for path, oid in reuse.items():
         need(git('rev-parse', head + ':' + path) == oid, 'SOURCE_PIN:' + path)
     env = dict(os.environ, GIT_INDEX_FILE=str(tmp / 'index'))
     git('read-tree', BASE, env=env)
-    changes = dict(REUSE)
+    changes = dict(reuse)
     for name, content in private_sources().items():
         changes[name] = git('hash-object', '-w', '--stdin', input=content)
     for path, oid in changes.items():
@@ -134,7 +146,7 @@ def derive(head, tmp):
     return dict(base=BASE, baseTree=TREE, head=head, tree=git('rev-parse', head + '^{tree}'),
                 returnCommit=commit, returnTree=tree, admittedBlobs=changes,
                 diffSha256=sha(sp.check_output(['git', 'diff', '--no-ext-diff', '--binary', BASE, tree])),
-                recipeSha256=sha(blob(head, RECIPE)), dockerfileSha256=sha(build_recipe(head)),
+                inputsSha256=INVENTORY_SHA, recipeSha256=sha(blob(head, RECIPE)), dockerfileSha256=sha(build_recipe(head)),
                 lockSha256=sha(blob(head, 'package-lock.json')), ddlSha256=SQL, prefix=79,
                 postgres=POSTGRES, nodeImage=NODE, mysql=MYSQL, wordpress=WP)
 

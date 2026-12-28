@@ -33,12 +33,24 @@ class Build(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self.src, gate.derive(self.head, Path(tmp)))
         self.assertEqual(gate.git('rev-parse', self.src['returnCommit'] + '^'), gate.BASE)
-        self.assertEqual(self.src['returnTree'], '3f909e0a3fc023cb651820e59a67e2ecbc22a701')
+        self.assertEqual(self.src['returnTree'], '26d6d3b4ba5a1de8e1b726fd22bb524652ff7682')
         self.assertEqual(self.src['recipeSha256'], gate.sha(gate.blob(self.head, gate.RECIPE)))
         self.assertIn(b'pg_read_all_data', gate.blob(self.src['returnCommit'], 'src/instrumentation.ts'))
         self.assertIn(b'status: 423', gate.blob(self.src['returnCommit'], 'src/middleware.ts'))
         self.assertEqual(set(self.src['admittedBlobs']),
-                         set(gate.REUSE) | {'src/middleware.ts', 'src/instrumentation.ts'})
+                         set(gate.inputs(gate.blob(self.head, gate.INVENTORY))) |
+                         {'src/middleware.ts', 'src/instrumentation.ts', 'src/app/layout.tsx'})
+        private = gate.blob(self.src['returnCommit'], 'src/app/layout.tsx')
+        public = gate.blob(self.head, 'src/app/layout.tsx')
+        for component in (b'getInternalNotificationCount(session)', b'<LiveNotifications '):
+            self.assertIn(component, public)
+            self.assertNotIn(component, private)
+        for reader in (b'getSession()', b'getEffectivePermissions(session)', b'{children}'):
+            self.assertIn(reader, private)
+        self.assertIn(b'data-fai-private-return="readonly"',private)
+        self.assertNotIn(b'data-fai-private-return', public)
+        self.assertEqual(gate.blob(self.src['returnCommit'],'src/lib/internal-session-registry.ts'),
+                         gate.blob(gate.BASE,'src/lib/internal-session-registry.ts'))
 
     def test_provenance_and_guard_required(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -49,7 +61,12 @@ class Build(unittest.TestCase):
                                        ('PRIVATE', '', 'PRIVATE_TREE'), ('READONLY', '', 'PRIVATE_TREE')]:
                 with self.subTest(key), patch.object(gate, key, value), self.assertRaisesRegex(ValueError, reason):
                     gate.derive(self.head, root)
-            with patch.dict(gate.REUSE, {'src/lib/lead-event-contract.ts': '0'*40}):
+            raw = gate.blob(self.head, gate.INVENTORY)
+            with self.assertRaisesRegex(ValueError, 'INVENTORY'):
+                gate.inputs(raw[:-1])
+            selected = gate.inputs(raw)
+            selected['src/lib/lead-event-contract.ts'] = '0'*40
+            with patch.object(gate, 'inputs', return_value=selected):
                 with self.assertRaisesRegex(ValueError, 'SOURCE_PIN'):
                     gate.derive(self.head, root)
 
@@ -58,7 +75,7 @@ class Build(unittest.TestCase):
                         run='123', attempt='1', source=self.src, candidate={'id': C}, privateReturn={'id': R})
         gate.validate(original, original)
         for key in ['base','baseTree','head','tree','returnTree','returnCommit','admittedBlobs',
-                    'prefix','ddlSha256','diffSha256','lockSha256','recipeSha256','dockerfileSha256']:
+                    'prefix','ddlSha256','inputsSha256','diffSha256','lockSha256','recipeSha256','dockerfileSha256']:
             bad = deepcopy(original)
             bad['source'][key] = 'invalid'
             with self.subTest(key), self.assertRaises(ValueError):

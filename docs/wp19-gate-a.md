@@ -128,7 +128,7 @@ esito negativo rimane valido per i suoi byte.
 | Oggetto | Necessità | Verifica |
 |---|---|---|
 | Workflow PR140 e `scripts/pr140/build-gate-a.sh` | Costruire sul runner e conservare la coppia | Checkout esatto, audit delle due composizioni, archivi e ricevute locali prima del caricamento, rilettura delle immagini |
-| `scripts/pr140/gate_a.py` | Limitare la derivazione a otto file | Oggetti Git fissati, intero diff e tree R `3f909e0a3fc023cb651820e59a67e2ecbc22a701`, distinta dei livelli e delle configurazioni |
+| `scripts/pr140/gate_a.py`, `tests/wp19/private-return-inputs.json` | Separare l’inventario statico dai comandi e verificarne l’impronta. Limitare la derivazione a nove file | Oggetti Git fissati, intero diff e tree R `26d6d3b4ba5a1de8e1b726fd22bb524652ff7682`, distinta dei livelli e delle configurazioni |
 | `scripts/pr140/qualify-release.sh` | Mantenere il collaudo R05 e aggiungere i due cicli sulla coppia privata | Regressioni PR140 invariate, continuità con sessioni vive, poi banco WP19 separato |
 | `scripts/calendar-perimeter/qualify-return.sh`, `tests/personal-calendar/return-state.ts` | Sostituire il solo confronto fisico con l'archivio scaduto | Distinzione delle ricevute, stessa identità di DB, cookie, ruoli, segreti sintetici, documenti e dinieghi durante il ritorno |
 | `tests/wp19/bench.py`, `tests/wp19/loopback.mjs` | Rendere osservabili le pause del consumer | Disconnessione, inventario completo di tabelle e sequenze, inclusi i controlli separati sulle 86 tabelle, ripristini su destinazioni nuove |
@@ -142,7 +142,12 @@ preserva la mancata raccolta del consenso, `business-event-backbone` e
 `journal.ts` legge il piano vincolato e le ricevute. Solo R modifica in memoria
 di build `middleware.ts` e `instrumentation.ts` per limitare le rotte e richiedere
 la modalità privata, il registro sessioni, il ruolo PostgreSQL di lettura e
-transazioni di sola lettura. I documenti sono montati in sola lettura. I lettori Drive
+transazioni di sola lettura. Nel solo layout di R, `src/app/layout.tsx`,
+vengono sospesi conteggio e aggiornamento periodico delle notifiche. Il conteggio
+ordinario richiede un blocco `FOR SHARE` incompatibile con la sola lettura
+(SQLSTATE 25006). Sessioni, autorizzazioni e blocchi del CRM restano intatti.
+Il collaudo esige il segno distintivo di questa vista soltanto in R e verifica
+il rifiuto anche del blocco diretto. I documenti sono montati in sola lettura. I lettori Drive
 e le regole su assegnazioni, contratti e originali restano quelli della base.
 
 Il banco WP19 riceve le 79 migrazioni intatte più la sola proposta isolata con

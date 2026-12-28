@@ -167,25 +167,33 @@ async function prepare(db: PrismaClient) {
     ledgerSha256: await ledger(db), sessionsSha256: await sessions(db), calendarSha256: await calendarState(db) };
   privateWrite(fixturePath(), value); await verifyState(db, value);
 }
+// Emit a fixed step only. Never log response bodies, actor data, errors or cookies.
+let checkpoint = 'preflight';
 async function probe(db: PrismaClient, phase: Phase) {
+  checkpoint = 'baseline';
   assert(phases.includes(phase)); const value = state(); await verifyState(db, value);
+  checkpoint = 'identity';
   const imageId = runtime(await stdinJson(), phase === 'private-return' ? alternative().imageId : process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID!);
   const origin = new URL(process.env.PRACTICE_READINESS_BROWSER_ORIGIN!);
   assert.equal(origin.protocol, 'https:'); assert.equal(origin.hostname, '127.0.0.1'); assert.equal(origin.port, '13000');
   assert.equal(origin.username, ''); assert.equal(origin.password, ''); assert.equal(origin.pathname, '/');
   assert.match(process.env.AUTH_COOKIE_NAME!, /^[A-Za-z0-9_]+$/);
   for (const actor of value.actors) {
+    checkpoint = 'authenticated-account';
     const response = await fetch(new URL('/settings/account', origin), { redirect: 'manual', signal: AbortSignal.timeout(20_000),
       headers: { cookie: `${process.env.AUTH_COOKIE_NAME}=${actor.cookie}` } });
     assert.equal(response.status, 200, `Authenticated account HTTP failed in ${phase}`);
     assert.match(response.headers.get('content-type') ?? '', /^text\/html/);
     assert(!(response.headers.get('set-cookie') ?? '').includes(process.env.AUTH_COOKIE_NAME + '='), 'Existing cookie was replaced');
     const html = await response.text(); assert(html.length < 4 * 1024 * 1024);
+    checkpoint = 'private-shell';
+    assert.equal(html.includes('data-fai-private-return="readonly"'), phase === 'private-return');
     assert(html.includes('Il mio account') && html.includes(actor.email) && html.includes(actor.name), 'Account identity missing from HTTP response');
   }
   // Next can stream a redirect after HTTP headers. Let the already installed CI
   // browser execute that redirect and prove its destination, without interpreting
   // arbitrary body text as a denial. No trace, HTML, cookies or screenshots persist.
+  checkpoint = 'role-denial';
   const spki = process.env.PR140_CI_CERT_SPKI!; assert.match(spki, /^[A-Za-z0-9+/]{43}=$/);
   const { chromium } = await import('@playwright/test');
   const browser = await chromium.launch({ headless: true, args: ['--ignore-certificate-errors-spki-list=' + spki] });
@@ -203,6 +211,7 @@ async function probe(db: PrismaClient, phase: Phase) {
     }
     await context.close();
   } finally { await browser.close(); }
+  checkpoint = 'continuity';
   await verifyState(db, value);
   const documentSha256 = process.env.CALENDAR_RETURN_DOCUMENT_SHA!; hash64(documentSha256);
   const databaseId = process.env.CALENDAR_RETURN_DATABASE_ID!; hash64(databaseId);
@@ -251,7 +260,8 @@ function alternative() {
   assert.equal(a.source.tree, process.env.CALENDAR_RETURN_CANDIDATE_TREE);
   assert.equal(a.source.prefix, 79);
   assert.equal(a.source.ddlSha256, '471f21cf6f4c1b4921b8462bab33755e96543adc4c07e32cb51a018d9283f522');
-  assert.match(a.source.returnCommit, /^[0-9a-f]{40}$/); assert.match(a.source.returnTree, /^[0-9a-f]{40}$/);
+  assert.match(a.source.returnCommit, /^[0-9a-f]{40}$/);
+  assert.equal(a.source.returnTree, '26d6d3b4ba5a1de8e1b726fd22bb524652ff7682');
   assert.notEqual(a.source.returnTree, a.source.tree); assert.notEqual(a.source.returnCommit, recovery.commit);
   assert.equal(a.candidate.id, process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID);
   assert.equal(a.privateReturn.id, process.env.GATE_A_R); assert.match(a.privateReturn.id, /^sha256:[0-9a-f]{64}$/);
@@ -349,5 +359,5 @@ async function main() {
 main().catch(() => {
   const mode = ['self-test', 'archive', 'alternative', 'prepare', 'probe', 'finish'].includes(process.argv[2]) ? process.argv[2] : 'invalid';
   const phase = phases.includes(process.argv[3] as Phase) ? process.argv[3] : undefined;
-  console.error(JSON.stringify({ code: 'CALENDAR_RETURN_QUALIFICATION_FAILED', mode, phase })); process.exitCode = 1;
+  console.error(JSON.stringify({ code: 'CALENDAR_RETURN_QUALIFICATION_FAILED', mode, phase, checkpoint })); process.exitCode = 1;
 });

@@ -44,6 +44,8 @@ const db = new PrismaClient();
   assert.equal(fs.readFileSync('/var/lib/fai-crm/documents/wp19/fixture.txt','utf8'),'test');
   if (kind==='R') {
     assert.equal(mode.actor,'pg_read_all_data'); assert.equal(mode.ro,'on');
+    await assert.rejects(db.$queryRawUnsafe('SELECT id FROM "User" WHERE false FOR SHARE'),
+      e=>e.code==='P2010' && ['25006','42501'].includes(e.meta?.code));
     await assert.rejects(db.$executeRawUnsafe('UPDATE "Lead" SET id=id WHERE false'),
       e=>e.code==='P2010' && ['25006','42501'].includes(e.meta?.code));
     for (const [method,path] of [['GET','/settings/integrations/google-calendar/callback'],
