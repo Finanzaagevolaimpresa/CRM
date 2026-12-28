@@ -1,4 +1,5 @@
 """Physical Gate A drill in PR140. The real queue process is fenced at each durable checkpoint."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -153,7 +154,7 @@ def launch(pg, image, kind, docs, plan, n, run):
 
 def stop_once(cid):
     try:
-        result = sp.run(['docker','stop','--time','15',cid],capture_output=True,timeout=40)
+        result = sp.run(['docker','stop','--timeout','15',cid],capture_output=True,timeout=40)
         acknowledged = result.returncode == 0 and result.stdout.decode().strip() == cid
     except sp.TimeoutExpired:
         acknowledged = False
@@ -172,6 +173,63 @@ def validate_cycles(rows, c, r):
     need(len(ids)==9 and c!=r, 'RESTART_REQUIRED')
 
 
+@contextlib.contextmanager
+def suspended(writer, c, pg):
+    """The child is disconnected and waiting for a single explicit instruction."""
+    if not writer:
+        yield lambda: None
+        return
+    name, process = writer
+    need(re.fullmatch('wp19-synthetic-[a-f0-9]{16}', name) and process.poll() is None, 'WRITER_NAME')
+    ident = docker('inspect','-f','{{.Id}}',name)
+    need(re.fullmatch('[a-f0-9]{64}',ident), 'WRITER_ID')
+    fmt = '{{.Id}} {{.Name}} {{.Image}} {{.HostConfig.NetworkMode}} {{.State.Running}} {{.State.Paused}}'
+    expected = f'{ident} /{name} {c} container:{pg} true '
+    def confirm(state='true'):
+        need(docker('inspect','-f',fmt,ident)==expected+state, 'WRITER_FENCE')
+    confirm('false')
+    docker('pause',ident)
+    try:
+        confirm()
+        yield confirm
+        confirm()
+    except BaseException:
+        # Never leave the parent in Popen.__exit__ waiting forever for a frozen child.
+        # ABORT and EOF are queued before thaw. The stopped child can only acknowledge
+        # cancellation and exit, never resume intake or receive CONTINUE.
+        confirm()
+        process.stdin.write(b'ABORT\n')
+        process.stdin.close()
+        docker('unpause',ident)
+        need(process.wait(timeout=45)==75 and process.stdout.readline().strip()==b'ABORTED', 'UNCERTAIN_ABORT')
+        print('STOP private checkpoint, writer aborted before continuation',flush=True)
+        raise
+    docker('unpause',ident)
+    confirm('false')
+
+
+def run_cycle(directory, docs, run, c, r, rows, pg, sql, plan, n, writer):
+    def query(db, text):
+        return bench.run(['docker','exec','-i',pg,'psql','-XAtq','-v','ON_ERROR_STOP=1','-U',
+                          'postgres','-h','/tmp',db],text.encode())
+    with suspended(writer,c,pg) as check_writer:
+        def capture():
+            check_writer()
+            database_quiet(query)
+            return dict(pg=bench.pg_inventory(query, ROOT), mysql=mysql_state(sql), documents=documents(docs))
+        states = [capture()]
+        instances = []
+        for role, image in [('C',c),('R',r),('C',c)]:
+            print('CHECK physical',n,role,len(instances)+1,flush=True)
+            instances.append(launch(pg,image,role,docs,plan,n,run))
+            states.append(capture())
+            need(states[-1]==states[0], 'STATE_DRIFT_'+role)
+        row = dict(projected=n,states=states,instances=instances)
+        rows.append(row)
+        gate.seal(directory / f'gate-a-checkpoint-{n}.json',row)
+    print('PASS physical C/R/C',n,states[0]['pg'],flush=True)
+
+
 def main():
     directory, receipt = validate_build()
     c, r = receipt['candidate']['id'], receipt['privateReturn']['id']
@@ -187,34 +245,8 @@ def main():
             f.chmod(0o755 if f.is_dir() else 0o444)
         backup = (docs/'wp19/fixture.txt').read_bytes()
 
-        def cycle(pg, sql, plan, n, writer):
-            def query(db, text):
-                return bench.run(['docker','exec','-i',pg,'psql','-XAtq','-v','ON_ERROR_STOP=1','-U',
-                                  'postgres','-h','/tmp',db],text.encode())
-            if writer:
-                want = c+' container:'+pg
-                fmt = '{{.Image}} {{.HostConfig.NetworkMode}}'
-                need(docker('inspect','-f',fmt,writer)==want, 'WRITER_ID')
-                docker('pause',writer)
-            def capture():
-                if writer:
-                    need(docker('inspect','-f',fmt+' {{.State.Paused}}',writer)==want+' true', 'WRITER_RUNNING')
-                database_quiet(query)
-                return dict(pg=bench.pg_inventory(query, ROOT), mysql=mysql_state(sql), documents=documents(docs))
-            states = [capture()]
-            instances = []
-            for role, image in [('C',c),('R',r),('C',c)]:
-                instances.append(launch(pg,image,role,docs,plan,n,receipt['run']))
-                states.append(capture())
-                need(states[-1]==states[0], 'STATE_DRIFT_'+role)
-            row = dict(projected=n,states=states,instances=instances)
-            rows.append(row)
-            gate.seal(directory / f'gate-a-checkpoint-{n}.json',row)
-            if writer:
-                docker('unpause',writer)
-            print('PASS physical C/R/C',n,states[0]['pg'],flush=True)
-
-        bench.bench(cycle)
+        bench.bench(lambda pg,sql,plan,n,writer: run_cycle(
+            directory,docs,receipt['run'],c,r,rows,pg,sql,plan,n,writer))
         validate_cycles(rows,c,r)
         restored = Path(root)/'restored'
         (restored/'wp19').mkdir(parents=True)

@@ -202,6 +202,19 @@ async function consume(ids) {
   return summary;
 }
 
+async function resumeCheckpoint(input) {
+  const { value, done } = await input[Symbol.asyncIterator]().next();
+  assert.equal(done, false);
+  if (value === 'ABORT' && process.env.WP19_PRIVATE_CYCLE === '1') {
+    input.close();
+    process.exitCode = 75;
+    console.log('ABORTED');
+    return false;
+  }
+  assert.equal(value, 'CONTINUE');
+  return true;
+}
+
 async function main() {
   await initialize();
   let baseline, plan;
@@ -260,7 +273,7 @@ async function main() {
       await assert.rejects(readJournal(db, 'r1.' + '0'.repeat(64)), /WP19_JOURNAL_INCOMPLETE/);
       await db.$disconnect();
       console.log('PRE_PROJECTION');
-      assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
+      if (!await resumeCheckpoint(input)) return;
       stage = 'partial';
       for (const [phase, expected] of [['before-project', 73], ['after-project', 74]]) {
         const child = spawnSync(process.execPath, ['--import', 'tsx', '/app/wp19-gate.mjs', phase],
@@ -273,7 +286,7 @@ async function main() {
       assert.deepEqual((await readJournal(db, plan)).ids, ids);
       await db.$disconnect();
       console.log('PARTIAL');
-      assert.equal((await input[Symbol.asyncIterator]().next()).value, 'CONTINUE');
+      if (!await resumeCheckpoint(input)) return;
       assert.deepEqual(await preservedRows(), preserved);
       assert.deepEqual(await sideEffects(), baseline);
       stage = 'resume';

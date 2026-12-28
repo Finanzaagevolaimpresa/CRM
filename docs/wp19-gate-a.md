@@ -155,5 +155,11 @@ SHA-256 `471f21cf6f4c1b4921b8462bab33755e96543adc4c07e32cb51a018d9283f522`.
 La CI usa il connettore su dipendenze simulate. Il pacchetto commerciale WPForms
 resta fuori dalla CI. Le prove precedenti su componenti invariati vanno citate
 separatamente con impronte e limiti. In caso di errore il banco resta isolato,
-senza ripresa automatica. Il sigillo del build precede il collaudo e non lo certifica.
+senza ripresa automatica. L'arresto richiede sia la risposta con l'identificativo
+completo dell'istanza sia la rilettura di processo terminato e PID zero.
+Con risposta persa o inattesa il controllore non ripete l'arresto. Se la prova
+fallisce durante una pausa verificata, il solo processo sintetico sospeso riceve
+`ABORT` e la chiusura del canale prima di essere sbloccato per terminare.
+Il banco richiede l'esito di annullamento e non invia `CONTINUE`. I limiti
+temporali restano invariati. Il sigillo del build precede il collaudo e non lo certifica.
 Il Gate B resta chiuso anche in caso di esito positivo.

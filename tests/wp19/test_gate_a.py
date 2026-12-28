@@ -7,7 +7,7 @@ import subprocess as sp
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import return_ci as run
 
@@ -143,6 +143,50 @@ class Transition(unittest.TestCase):
                     run.stop_once('1'*64)
                 once.assert_called_once()
                 inspect.assert_called_once()
+
+    def test_exact_stop_acknowledgement(self):
+        cid = 'c'*64
+        for prefix in [b'',b'Flag --time has been deprecated, use --timeout instead\n',b'other\n']:
+            result = sp.CompletedProcess([],0,stdout=prefix+cid.encode()+b'\n')
+            with patch.object(run.sp,'run',return_value=result) as once, \
+                    patch.object(run,'docker',return_value='false 0'):
+                if prefix:
+                    with self.assertRaisesRegex(ValueError,'LOST_STOP_REPLY'):
+                        run.stop_once(cid)
+                else:
+                    run.stop_once(cid)
+                self.assertEqual(once.call_args.args[0],['docker','stop','--timeout','15',cid])
+                once.assert_called_once()
+
+    def test_abort_before_thaw(self):
+        name='wp19-synthetic-'+'d'*16
+        cid='1'*64
+        pg='2'*64
+        state=[False]
+        p=Mock()
+        p.poll.return_value=None
+        p.wait.return_value=75
+        p.stdout.readline.return_value=b'ABORTED\n'
+        def engine(*args):
+            if args[0]=='inspect':
+                if args[-1]==name:return cid
+                self.assertEqual(args[-1],cid)
+                return f'{cid} /{name} {C} container:{pg} true '+str(state[0]).lower()
+            self.assertEqual(args[-1],cid)
+            if args[0]=='pause':
+                state[0]=True
+            elif args[0]=='unpause':
+                p.stdin.write.assert_called_once_with(b'ABORT\n')
+                p.stdin.close.assert_called_once()
+                state[0]=False
+            else:
+                self.fail('unexpected control operation')
+        with patch.object(run,'docker',side_effect=engine), self.assertRaisesRegex(ValueError,'LOST_STOP_REPLY'):
+            with run.suspended((name,p),C,pg) as check:
+                check()
+                raise ValueError('LOST_STOP_REPLY')
+        p.wait.assert_called_once_with(timeout=45)
+        self.assertFalse(state[0])
 
     def test_unknown_activity(self):
         for observed in [b'1',b'2',b'',b'0\n1']:

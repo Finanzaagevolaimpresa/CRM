@@ -63,14 +63,18 @@ def bind(src, target):
 
 @contextlib.contextmanager
 def process(args):
-    with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE) as p:
+    p = sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE)
+    try:
+        yield p
+    finally:
         try:
-            yield p
-        finally:
             p.stdin.close()
             status = p.wait(timeout=45)
             if sys.exc_info()[0] is None:
                 require(status == 0, 'fixture failed')
+        finally:
+            # A second, unbounded wait in Popen.__exit__ would hide a failed fence.
+            p.stdout.close()
 
 
 @contextlib.contextmanager
@@ -324,7 +328,7 @@ def bench(cycle=None):
                 if cycle:
                     phase = b'PRIVATE_RETURN' if flag == b'PARTIAL' else b'ISOLATED'
                     guard(owner, phase, b'CHECK\n')
-                    cycle(pg, sql, 'r1.' + plan, 5 if flag == b'PARTIAL' else 0, writer_name)
+                    cycle(pg, sql, 'r1.' + plan, 5 if flag == b'PARTIAL' else 0, (writer_name,crm))
                     guard(owner, phase, b'CHECK\n')
                 if flag == b'PARTIAL':
                     guard(owner, b'PRIVATE_RETURN', b'CHECK\n')
