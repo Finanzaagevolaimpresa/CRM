@@ -269,14 +269,22 @@ test('canonical assignment and status events recover into native email without a
   assert.equal(acceptedCount(await run(change.grant.id)),1); assert.equal((await run(change.grant.id)).sockets.length,0);
 });
 
+// Ordinary positive control for bounded recovery. A group of digits in a v4 UUID
+// can look like a telephone number to N04. Exercise both cases explicitly.
+function syntheticAppointmentId(masked: boolean) {
+  return `${masked ? '0' : 'a'}1234567-abcd-4def-bcde-f${randomUUID().slice(-11)}`;
+}
+
 test('appointment confirmation/reminder and explicit document requests run under the same grant executor',options,async () => {
   const owner = await syntheticPerson(db,'Ivo service operativo','commerciale');
   const setup = await f.create('APPOINTMENT_BOOKED',{ followup: true }),leadId = setup.received.projection.leadId!;
   await assign(leadId,owner.user.id);
   const calendarId = await saveCalendarAvailability(db,owner.session,defaultCalendarAvailability);
   const current = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
-  const appointment = await saveLeadAppointment(db,owner.session,{ id: randomUUID(),leadId,calendarId,expectedVersion: 0,
+  const appointment = await saveLeadAppointment(db,owner.session,{ id: syntheticAppointmentId(false),leadId,calendarId,expectedVersion: 0,
     leadVersion: current.updatedAt.toISOString(),operation: 'BOOK',startLocal: '2027-04-05T10:00',durationMinutes: 30 });
+  assert.equal(await db.auditLog.count({ where: { entityType: 'Lead',entityId: leadId,event: 'lead_appointment_booked',
+    after: { path: ['appointmentId'],equals: appointment.id } } }),1);
   assert.equal(acceptedCount(await run(setup.grant.id)),1);
   const reminder = await db.workflowExecution.findFirstOrThrow({ where: { enrollment: { automationId: setup.rule.id },step: 'REMINDER' } });
   assert.equal(reminder.dueAt.getTime(),appointment.startsAt.getTime()-60000); assert.equal((await run(setup.grant.id)).sockets.length,0);
@@ -290,6 +298,24 @@ test('appointment confirmation/reminder and explicit document requests run under
   const enrolled = await planWorkflowOperationalEvent(db,f.admin.session,input); assert.equal((await planWorkflowOperationalEvent(db,f.admin.session,input)).id,enrolled.id);
   assert.equal(acceptedCount(await run(docs.grant.id)),1); assert.equal((await run(docs.grant.id)).sockets.length,0);
   await assert.rejects(planWorkflowOperationalEvent(db,f.admin.session,{ ...input,source: { ...input.source,documents: ['Richiesta diversa'] } }),/CONFLICT/);
+});
+
+test('appointment with a masked audit reference cannot authorize a message from that reference',options,async () => {
+  const owner = await syntheticPerson(db,'Referente controllo audit','commerciale');
+  const setup = await f.create('APPOINTMENT_BOOKED',{ followup: true }),leadId = setup.received.projection.leadId!;
+  await assign(leadId,owner.user.id);
+  const calendarId = await saveCalendarAvailability(db,owner.session,defaultCalendarAvailability);
+  const current = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
+  const appointment = await saveLeadAppointment(db,owner.session,{ id: syntheticAppointmentId(true),leadId,calendarId,expectedVersion: 0,
+    leadVersion: current.updatedAt.toISOString(),operation: 'BOOK',startLocal: '2027-04-05T10:00',durationMinutes: 30 });
+  const audit = await db.auditLog.findFirstOrThrow({ where: { entityType: 'Lead',entityId: leadId,event: 'lead_appointment_booked' } });
+  assert.equal(appointment.status,'BOOKED');
+  assert.match((audit.after as { appointmentId: string }).appointmentId,/^\[REDACTED:PERSONAL\]-/);
+  const result = await run(setup.grant.id);
+  assert.equal(acceptedCount(result),0);
+  assert.equal(result.sockets.length,0);
+  assert.equal((await messages(setup.grant.id)).length,0);
+  assert.equal(await db.workflowExecution.count({ where: { enrollment: { automationId: setup.rule.id } } }),0);
 });
 
 test('internal notice has its own immutable quota decision, one recipient/read receipt and no SMTP or fake email',options,async () => {
