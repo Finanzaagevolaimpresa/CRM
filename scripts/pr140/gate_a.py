@@ -202,6 +202,11 @@ def distribution(path, source, candidate, private):
     """Check both saved tags, real config digests and layer identities, without extracting anything."""
     tags = {'fai-crm:r05-candidate-' + source['head']: candidate,
             'fai-crm:gate-a-private-' + source['returnCommit']: private}
+    return archive_images(path, tags)
+
+
+def archive_images(path, tags):
+    need(len(tags) == 2, 'ARCHIVE_PAIR')
     configs, members, manifest = {}, set(), None
     size = 0
     with tarfile.open(path, 'r|gz') as archive:

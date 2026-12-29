@@ -66,6 +66,13 @@ export type LeadProjectionFaultPoint =
 export type ProjectClaimedLeadInboxEventOptions = Readonly<{
   keyFilePath?: string;
   allowedSecretRoot?: string;
+  finiteRecovery?: Readonly<{
+    inboxId: string;
+    plan: string;
+    submission: string;
+    recordHash: string;
+    decision: 'ADMIT' | 'QUARANTINE';
+  }>;
   faultInjector?: (point: LeadProjectionFaultPoint) => void | Promise<void>;
 }>;
 
@@ -389,6 +396,20 @@ async function projectInTransaction(
   });
   const dismissed = await dismissEvaluationNameMatches(context.tx, context.envelope, candidates);
   const snapshots = candidateSnapshots(context.recordHash, dismissed ? [] : candidates);
+  // Bind the finite batch under the existing identity write lock. No override of discovery.
+  const source = context.envelope.source;
+  const finite = options.finiteRecovery;
+  const reserved = source.formCode === 'WP19RECOVERY' &&
+    source.formVersion === 'r1.09628107489a61deaaace15799ebcc7a5d8830b83cfaf65ea5a16d95b5125cb8';
+  if (reserved || finite) {
+    if (!finite || source.systemCode !== 'WORDPRESS' || source.formCode !== 'WP19RECOVERY'
+      || source.submissionId !== finite.submission || source.formVersion !== finite.plan
+      || context.inboxEventId !== finite.inboxId || context.recordHash !== finite.recordHash
+      || context.envelope.privacy.marketing.decision !== 'NOT_COLLECTED' || dismissed
+      || finite.decision !== (snapshots.length > 0 ? 'QUARANTINE' : 'ADMIT')) {
+      projectionFail('N13_PROJECTION_INVARIANT_FAILURE');
+    }
+  }
   const result = snapshots.length === 0
     ? await createProjectedLead(context.tx, {
       inboxEventId: context.inboxEventId,

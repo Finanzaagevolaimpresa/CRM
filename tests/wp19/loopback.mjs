@@ -10,13 +10,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 assert.equal(import.meta.url, 'file:///app/wp19-gate.mjs');
 assert.deepEqual(Object.keys(networkInterfaces()), ['lo']);
-process.env.DATABASE_URL = 'postgresql://postgres@127.0.0.1:5432/wp19_gate_a';
+const rehearsal = process.env.WP19_LOOPBACK_80 === '1';
+const database = rehearsal ? 'fai_crm' : 'wp19_gate_a';
+process.env.DATABASE_URL = 'postgresql://postgres@127.0.0.1:5432/' + database;
 process.env.COMMERCIAL_LEAD_INBOX_MODE = 'enforced';
 let external = 0;
 globalThis.fetch = () => { external++; throw Error('NO_EGRESS'); };
 const load = createRequire(import.meta.url);
 const { PrismaClient } = load('@prisma/client');
-const { checkJournal, readJournal } = load('./ops/wordpress-intake/wp19/journal.ts');
+const { checkJournal, readJournal: readFixture } = load('./ops/wordpress-intake/wp19/journal.ts');
+const readJournal = rehearsal ? load('./ops/wordpress-intake/wp19/operational-journal.ts').readFiniteJournal : readFixture;
+const fixtureOrigin = 'https://wp19.synthetic.invalid';
+const scope = rehearsal ? load('./ops/wordpress-intake/wp19/finite.ts') : null;
 const { leadVisibilityWhere } = load('./src/lib/core-query-policy.ts');
 const { canViewLead } = load('./src/lib/access-control.ts');
 const { NextRequest } = load('next/server');
@@ -42,7 +47,11 @@ async function initialize() {
   const [base] = await db.$queryRawUnsafe(
     'SELECT current_database() AS name,count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
   );
-  assert.equal(base.name, 'wp19_gate_a');
+  assert.equal(base.name, database);
+  if (rehearsal) {
+    const [scope] = await db.$queryRawUnsafe("SELECT shobj_description(oid, 'pg_database') AS label FROM pg_database WHERE datname=current_database()");
+    assert.equal(scope.label, 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1');
+  }
   assert.equal(base.n, 79);
   assert.equal(await db.businessInboxEvent.count(), 0);
   assert.equal(await db.lead.count(), 0);
@@ -217,7 +226,7 @@ async function resumeCheckpoint(input) {
 
 async function main() {
   await initialize();
-  let baseline, plan;
+  let baseline, plan, frozen;
   const input = createInterface({ input: process.stdin });
   console.log('READY');
   for await (const line of input) {
@@ -240,6 +249,16 @@ async function main() {
       assert.deepEqual(message.approved.map(row => row.submission), [...batch]);
       assert.equal(new Set(message.approved.map(row => row.plan)).size, 1);
       plan = message.approved[0].plan;
+      if (rehearsal) {
+        frozen = message.approved;
+        assert.equal(scope.checkScope(frozen, fixtureOrigin), plan);
+        assert.throws(() => scope.checkScope(frozen.slice(1), fixtureOrigin));
+        assert.throws(() => scope.checkScope(frozen, 'https://other.invalid'));
+        const swapped = structuredClone(frozen);
+        swapped[0].decision = 'QUARANTINE';
+        swapped[23].decision = 'ADMIT';
+        assert.throws(() => scope.checkScope(swapped, fixtureOrigin));
+      }
       await db.$transaction(async tx => {
         for (const row of message.approved) {
           await tx.$executeRawUnsafe('INSERT INTO "Wp19RecoveryAdmission" VALUES ($1,$2,$3,$4,$5)',
@@ -277,7 +296,7 @@ async function main() {
       stage = 'partial';
       for (const [phase, expected] of [['before-project', 73], ['after-project', 74]]) {
         const child = spawnSync(process.execPath, ['--import', 'tsx', '/app/wp19-gate.mjs', phase],
-          { input: plan, timeout: 50000 });
+          { input: JSON.stringify({ plan, frozen }), timeout: 50000 });
         assert.equal(child.status, expected);
         assert.equal(await db.leadProjectionLedger.count(), expected === 73 ? 0 : 5);
       }
@@ -290,8 +309,17 @@ async function main() {
       assert.deepEqual(await preservedRows(), preserved);
       assert.deepEqual(await sideEffects(), baseline);
       stage = 'resume';
-      const competing = await Promise.all([consume(ids), consume(ids)]);
-      assert.equal(competing[0].claimed + competing[1].claimed, 19);
+      if (rehearsal) {
+        const one = submission => scope.projectOne(db, fixtureOrigin, frozen, submission, identityPath);
+        await assert.rejects(one(frozen[0].submission), /WP19_FINITE_DENIED/);
+        await assert.rejects(one('WPFORM:4:ENTRY:910001'), /WP19_FINITE_DENIED/);
+        for (const row of frozen.slice(5)) {
+          assert.equal(await one(row.submission), row.decision === 'ADMIT' ? 'PROJECTED_NEW' : 'REVIEW_REQUIRED');
+        }
+      } else {
+        const competing = await Promise.all([consume(ids), consume(ids)]);
+        assert.equal(competing[0].claimed + competing[1].claimed, 19);
+      }
       assert.equal((await consume(ids)).claimed, 0);
       assert.deepEqual(await db.leadProjectionLedger.findMany({ where: { inboxEventId: { in: ids.slice(0, 5) } },
         orderBy: { id: 'asc' } }), before);
@@ -333,7 +361,28 @@ async function main() {
 }
 
 try {
-  if (process.argv[2] === 'before' || process.argv[2] === 'after') {
+  if (process.argv[2] === 'legacy') {
+    // Only the fresh no-network fixture above, on schema79 before any WP19 objects.
+    await initialize();
+    const { syntheticLeadEventInputV1 } = load('./tests/fixtures/n10-lead-event-v1.ts');
+    const { createLeadSubmittedEventV1 } = load('./src/lib/lead-event-contract.ts');
+    const { admitBusinessInboxEvent } = load('./src/lib/business-event-backbone.ts');
+    const data = syntheticLeadEventInputV1();
+    const inserted = [];
+    for (const id of [1, 2, 3]) {
+      const row = await admitBusinessInboxEvent(db, createLeadSubmittedEventV1({
+        ...data, eventId: randomUUID(), businessCorrelationId: randomUUID(),
+        source: { ...data.source, submissionId: 'WPFORM:4:ENTRY:' + id },
+      }));
+      inserted.push(row.inboxEventId);
+    }
+    accepted.set('legacy', inserted[0]);
+    assert.equal((await consume(inserted.slice(0, 1))).claimed, 1);
+    assert.equal(await db.leadProjectionLedger.count({ where: { privacyEvidenceCount: 2 } }), 1);
+    assert.equal(await db.businessInboxEvent.count({ where: { state: 'AVAILABLE', attemptCount: 0 } }), 2);
+    assert.equal(external, 0);
+    console.log('LEGACY_READY');
+  } else if (process.argv[2] === 'before' || process.argv[2] === 'after') {
     const { readFileSync } = await import('node:fs');
     const message = JSON.parse(readFileSync(0, 'utf8'));
     assert.equal(JSON.parse(message.body).source.submissionId, first);
@@ -342,10 +391,15 @@ try {
     process.exit(72);
   } else if (['before-project', 'after-project'].includes(process.argv[2])) {
     const { readFileSync } = await import('node:fs');
-    const { ids, rows } = await readJournal(db, readFileSync(0, 'utf8'));
+    const { plan, frozen } = JSON.parse(readFileSync(0, 'utf8'));
+    const { ids, rows } = await readJournal(db, plan);
     for (const row of rows) accepted.set(row.submission, row.id);
     if (process.argv[2] === 'before-project') process.exit(73);
-    assert.equal((await consume(ids.slice(0, 5))).claimed, 5);
+    if (rehearsal) {
+      for (const row of frozen.slice(0,5)) {
+        assert.equal(await scope.projectOne(db, fixtureOrigin, frozen, row.submission, identityPath), 'PROJECTED_NEW');
+      }
+    } else assert.equal((await consume(ids.slice(0, 5))).claimed, 5);
     process.exit(74);
   } else {
     await main();

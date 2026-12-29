@@ -59,11 +59,53 @@ $queue = new QueueStore(new WordPressDatabase($db));
 $config = ConnectorConfig::load();
 check19(array_keys($config->forms) === [4] && !$config->form(6) && !$config->form(19), 'CONTINUOUS_SCOPE');
 $manifest = fixtures19(false);
+$finite = getenv('WP19_LOOPBACK_80') === '1';
+$records = $versions = [];
+$privacy = privacy19(false);
+if ($finite) {
+    define('FAI_WP19_SYNTHETIC', true);
+    $lines=$keys=[];
+    foreach (range(FIRST,LAST) as $n) {
+        $r=fixture19($n,false);
+        $r['modified']=$r['date'];
+        $r['decision']=$n===LAST?'QUARANTINE':'ADMIT';
+        $r['rawDigest']=hash('sha256',json_encode($r['fields'],JSON_THROW_ON_ERROR));
+        $records[$n]=$r;
+        $pairs=[];
+        $fields=$r['fields'];
+        ksort($fields,SORT_NUMERIC);
+        foreach ($fields as $id=>$item) { $pairs[]=[$id,$item['value']]; }
+        $keys[]=$k=SITE.'|WPFORM:19:ENTRY:'.$n;
+        $versions[$n]=hash('sha256',json_encode(
+            [$k,$r['date'],$r['modified'],$r['rawDigest'],$pairs],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $lines[]=$k.'|'.$r['decision'].'|'.$versions[$n];
+    }
+    $pin=hash('sha256',implode("\n",$keys));
+    $plan=hash('sha256',implode("\n",$lines));
+    $ack='SYNTHETIC_SERVICE_ACCEPTED';
+    $privacy['service']['accepted_values']=[$ack];
+    $admit=static fn(array $rows)=>\FAI\WP19\Admission::finite(array_values($rows),$pin,$plan,$ack);
+    $manifest=$admit($records);
+    $bad=$records;
+    $bad[LAST]['decision']='ADMIT';
+    rejects19(fn()=>$admit($bad),'BATCH_DRIFT');
+    $bad[FIRST]['decision']='QUARANTINE';
+    rejects19(fn()=>$admit($bad),'BATCH_DRIFT');
+    $bad=$records;
+    $bad[FIRST]['rawDigest']=str_repeat('f',64);
+    rejects19(fn()=>$admit($bad),'BATCH_DRIFT');
+    rejects19(fn()=>$manifest->prepare($records[FIRST],privacy19(true)),'UNQUALIFIED_PROFILE');
+    $bad[LAST]['origin']='https://richieste.finanzaagevolaimpresa.it';
+    rejects19(fn()=>$admit($bad),'BATCH_ITEM');
+    rejects19(fn()=>$admit(array_reverse($records)),'BATCH_ITEM');
+}
+$recordFor=static fn(int $id)=>$records[$id]??fixture19($id,false);
 if ($child) {
     echo "READY\n";
     $event = EventContract::parseAndVerify(trim((string) fgets(STDIN)));
     check19(hash_equals($event->submissionContentDigest,
-        $manifest->prepare(fixture19(FIRST, false), privacy19(false))->submissionContentDigest), 'CHILD_SCOPE');
+        $manifest->prepare($recordFor(FIRST), $privacy)->submissionContentDigest), 'CHILD_SCOPE');
     echo enqueue19($queue, $event) ? "1\n" : "0\n";
     exit(0);
 }
@@ -86,11 +128,12 @@ foreach ([4, 4, 19] as $idx => $form) {
 }
 $approved = $events = [];
 foreach (range(FIRST, LAST) as $id) {
-    $event = $manifest->prepare(fixture19($id, false), privacy19(false));
+    $event = $manifest->prepare($recordFor($id), $privacy);
     $events[$id] = $event;
     $approved[] = ['submission' => $event->event['source']['submissionId'],
         'plan' => $event->event['source']['formVersion'], 'digest' => $event->businessKeyDigest,
-        'payload' => $event->event['idempotency']['payloadHash']];
+        'payload' => $event->event['idempotency']['payloadHash']]
+        + ($finite ? ['version'=>$versions[$id],'decision'=>$records[$id]['decision']] : []);
 }
 exchange19(['op' => 'freeze', 'approved' => $approved]);
 $competitors = [];
@@ -111,14 +154,14 @@ foreach ($competitors as [$proc, $pipes]) {
 sort($wins);
 check19($wins === ['0', '1'], 'CONCURRENT_KEY');
 foreach (range(FIRST, LAST) as $id) {
-    $record = fixture19($id, false);
+    $record = $recordFor($id);
     $item = $events[$id];
     check19(enqueue19($queue, $item) === ($id !== FIRST), 'SINGLE_INSERT');
     check19(!enqueue19($queue, $item), 'DEDUP');
     if ($id === FIRST) {
         $changed = $record;
         $changed['fields'][8]['value'] = 'Altro settore di prova';
-        rejects19(fn() => $manifest->prepare($changed, privacy19(false)), 'SOURCE_DRIFT');
+        rejects19(fn() => $manifest->prepare($changed, $privacy), 'SOURCE_DRIFT');
         $conflict = EventContract::create($changed['fields'], 19, $id, [
             'form_code'=>'WP19RECOVERY', 'form_version'=>$item->event['source']['formVersion'],
             'privacy'=>privacy19(false), 'catalog_reference'=>null,

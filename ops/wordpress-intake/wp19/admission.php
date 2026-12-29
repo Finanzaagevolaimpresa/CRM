@@ -6,7 +6,7 @@ namespace FAI\WP19;
 use FAI\VNX02\EventContract;
 use FAI\VNX02\EventEnvelope;
 
-// Offline qualification only. No plugin registration, HTTP endpoint, CLI entrypoint or config change.
+// Pure mapping. No plugin registration, network transport, queue claim or implicit production switch.
 final class Admission
 {
     public const BATCH_SIZE = 24;
@@ -28,7 +28,7 @@ final class Admission
     ];
 
     private function __construct(private readonly string $origin, private readonly array $rows,
-        private readonly string $planPin) {}
+        private readonly string $planPin, private readonly ?string $noticeChoice = null) {}
 
     /** Hashes must come from the independently frozen set and admission decisions, never from a POST. */
     public static function freeze(string $origin, array $rows, string $setPin, string $planPin): self
@@ -62,11 +62,72 @@ final class Admission
         return hash('sha256', json_encode($record, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
+    /** Single reviewed plan. Quarantine is a receipt-only disposition, never an identity override. */
+    public const PLAN = '09628107489a61deaaace15799ebcc7a5d8830b83cfaf65ea5a16d95b5125cb8';
+    private const PRODUCTION = 'https://richieste.finanzaagevolaimpresa.it';
+    private const KEYS = '4e6fccacafc95a87b2d9cbfb0bd1aa75c41308a4a1cbd72bd07f682b68749018';
+    private const ACK = '55cb6b20a82f71b3486fa404542258e090d61bab6f481ea104efafe9dbad48aa';
+    private const FIELDS = [1,2,3,5,6,7,8,9,10,11,12,13,15,16,17,18,20];
+
+    private static function version(array $r, string $key): string
+    {
+        $pairs = [];
+        foreach (self::FIELDS as $n) {
+            $value = $r['fields'][$n]['value'] ?? null;
+            if (!is_string($value) || trim($value) === '') { throw new \RuntimeException('SOURCE_FIELD'); }
+            $pairs[] = [$n, $value];
+        }
+        if (!is_string($r['rawDigest'] ?? null) || !preg_match('/\A[a-f0-9]{64}\z/D', $r['rawDigest'])
+            || !is_string($r['date'] ?? null) || !is_string($r['modified'] ?? null)) {
+            throw new \RuntimeException('SOURCE_VERSION');
+        }
+        $bytes = json_encode([$key,$r['date'],$r['modified'],$r['rawDigest'],$pairs],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return hash('sha256', $bytes);
+    }
+
+    /** Source reader supplies SHA2(fields,256) and the date pair from the same read-only snapshot. */
+    public static function finite(array $records, string $setPin, string $plan, string $ack): self
+    {
+        $origin = $records[0]['origin'] ?? null;
+        $real = $origin === self::PRODUCTION && $setPin === self::KEYS && $plan === self::PLAN
+            && hash_equals(self::ACK, hash('sha256', $ack));
+        $isolated = $origin === 'https://wp19.synthetic.invalid' && defined('FAI_WP19_SYNTHETIC')
+            && FAI_WP19_SYNTHETIC === true && array_values(array_diff(scandir('/sys/class/net'), ['.','..'])) === ['lo'];
+        if (PHP_SAPI !== 'cli' || (!$real && !$isolated) || count($records) !== self::BATCH_SIZE) {
+            throw new \RuntimeException('UNQUALIFIED_PROFILE');
+        }
+        $keys = $rows = $decisions = [];
+        $last = $quarantines = 0;
+        foreach ($records as $record) {
+            $id = $record['entry_id'] ?? null;
+            $decision = $record['decision'] ?? null;
+            if (!is_int($id) || $id <= $last || ($record['origin'] ?? null) !== $origin
+                || ($record['form_id'] ?? null) !== self::FORM || ($record['fields'][18]['value'] ?? null) !== $ack
+                || !in_array($decision, ['ADMIT','QUARANTINE'], true)) {
+                throw new \RuntimeException('BATCH_ITEM');
+            }
+            $last = $id;
+            $quarantines += (int) ($decision === 'QUARANTINE');
+            $keys[] = $key = $origin . '|WPFORM:19:ENTRY:' . $id;
+            $fp = self::version($record, $key);
+            $decisions[] = $key . '|' . $decision . '|' . $fp;
+            $rows[$id] = ['decision'=>$decision, 'fingerprint'=>self::fingerprint($record)];
+        }
+        if ($quarantines !== 1 || !hash_equals($setPin, hash('sha256', implode("\n",$keys)))
+            || !hash_equals($plan, hash('sha256', implode("\n",$decisions)))) {
+            throw new \RuntimeException('BATCH_DRIFT');
+        }
+        return new self($origin, $rows, $plan, $ack);
+    }
+
     public function prepare(array $record, array $privacy): EventEnvelope
     {
         $id = $record['entry_id'] ?? null;
         if (($record['origin'] ?? null) !== $this->origin || ($record['form_id'] ?? null) !== self::FORM
-            || !is_int($id) || !isset($this->rows[$id]) || $this->rows[$id]['decision'] !== 'ADMIT') {
+            || !is_int($id) || !isset($this->rows[$id])
+            || ($this->rows[$id]['decision'] !== 'ADMIT'
+                && ($this->noticeChoice === null || $this->rows[$id]['decision'] !== 'QUARANTINE'))) {
             throw new \RuntimeException('OUT_OF_SCOPE');
         }
         if (!hash_equals($this->rows[$id]['fingerprint'], self::fingerprint($record))) {
@@ -79,7 +140,7 @@ final class Admission
             throw new \RuntimeException('SOURCE_DATE');
         }
         $fields = $record['fields'] ?? null;
-        $ids = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 20];
+        $ids = self::FIELDS;
         foreach ($ids as $key) {
             $value = $fields[$key]['value'] ?? null;
             if (!is_string($value) || trim($value) === '') {
@@ -91,8 +152,12 @@ final class Admission
             throw new \RuntimeException('CONTACT_INVALID');
         }
 
-        if ($this->origin !== 'https://wp19.synthetic.invalid' || PHP_SAPI !== 'cli'
+        if (($this->noticeChoice === null && $this->origin !== 'https://wp19.synthetic.invalid') || PHP_SAPI !== 'cli'
             || ($privacy['service']['field_id'] ?? null) !== 18) {
+            throw new \RuntimeException('UNQUALIFIED_PROFILE');
+        }
+        if ($this->noticeChoice !== null && (($privacy['service']['accepted_values'] ?? null) !== [$this->noticeChoice]
+            || ($privacy['marketing'] ?? null) !== ['decision' => 'NOT_COLLECTED'])) {
             throw new \RuntimeException('UNQUALIFIED_PROFILE');
         }
         // A missing answer on a form that did ask is never evidence of non-collection.

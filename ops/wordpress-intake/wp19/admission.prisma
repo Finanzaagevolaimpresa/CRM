@@ -1,0 +1,10 @@
+// Added to the pinned schema79 only for the operational application and return images.
+model Wp19RecoveryAdmission {
+  producerCode String
+  submission   String
+  plan         String
+  digest       String @unique
+  payload      String @unique
+
+  @@id([producerCode, submission])
+}

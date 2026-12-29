@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess as sp
@@ -51,7 +52,12 @@ def require(ok, label):
 def run(args, data=None):
     result = sp.run(args, input=data, capture_output=True, timeout=180, check=False)
     if result.returncode:
-        raise RuntimeError('process failed ' + hashlib.sha256(result.stderr).hexdigest())
+        detail = ''
+        if args[-1] == '/repo/tests/php/wordpress-producer-wrapper.test.php':
+            # Keep failures diagnosable without printing a database message or any envelope.
+            reasons = sorted(set(re.findall(rb'SYNTHETIC_WRAPPER_[A-Z_]{1,60}', result.stderr)))
+            detail = ' wrapper exit=' + str(result.returncode) + ' checks=' + ','.join(r.decode() for r in reasons)
+        raise RuntimeError('process failed ' + hashlib.sha256(result.stderr).hexdigest() + detail)
     return result.stdout if 'pg_dump' in args else result.stdout.strip()
 
 
@@ -110,14 +116,15 @@ def pg_inventory(query, database):
             'sha256': hashlib.sha256(json.dumps([names, series]).encode() + b'\0' + raw).hexdigest()}
 
 
-def restored(pg, name, later=None):
+def restored(pg, name, later=None, source='wp19_gate_a'):
+    require(source in ('wp19_gate_a','fai_crm'), 'unknown fixture')
     require(name in ('fai_crm_test', 'wp19_return'), 'fixture database')
     prefix = ['docker', 'exec', '-i', pg]
     def sql(database, command):
         return run([*prefix, 'psql', '-XAtq', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-h', '/tmp',
                     database], command.encode())
     # A fresh database in the private namespace, never an in-place restore.
-    snapshot = run([*prefix, 'pg_dump', '-Fc', '-U', 'postgres', '-h', '/tmp', 'wp19_gate_a'])
+    snapshot = run([*prefix, 'pg_dump', '-Fc', '-U', 'postgres', '-h', '/tmp', source])
     if later:
         prefix = ['docker', 'exec', '-i', later]
     run([*prefix, 'createdb', '-U', 'postgres', '-h', '/tmp', name])
@@ -126,7 +133,7 @@ def restored(pg, name, later=None):
         sql(name, "COMMENT ON DATABASE fai_crm_test IS 'FAI_CRM_EPHEMERAL_TEST_ONLY_V1';")
     dest = prefix
     prefix = ['docker', 'exec', '-i', pg]
-    expected = pg_inventory(sql, 'wp19_gate_a')
+    expected = pg_inventory(sql, source)
     prefix = dest
     require(pg_inventory(sql, name) == expected, 'restore mismatch')
     checkpoint = b'24' if later else b'5' if name == 'wp19_return' else b'0'
@@ -135,7 +142,7 @@ def restored(pg, name, later=None):
     print('PASS restored synthetic PG checkpoint', name, expected, flush=True)
 
 
-def validate_reopening(pg, sql, plan):
+def validate_reopening(pg, sql, plan, source='wp19_gate_a'):
     root = ['docker', 'exec', '-i', sql]
     mysql = ['--no-defaults', '--socket=/tmp/qualified.sock', '-u', 'root']
     backup = run([*root, 'mysqldump', *mysql, '--no-tablespaces', '--single-transaction',
@@ -152,7 +159,7 @@ def validate_reopening(pg, sql, plan):
     print('PASS restored synthetic MySQL queue', flush=True)
     reopen(pg, ('return', 'earlier', 'restart'), plan)
     with database(PG, 'postgres', PG_INIT) as later:
-        restored(pg, 'fai_crm_test', later)
+        restored(pg, 'fai_crm_test', later, source)
         reopen(later, ('later', 'restart'), plan)
 
 
@@ -197,7 +204,8 @@ def full_composition(args, sql):
             '-e', 'WP19_DISPOSABLE=1']
 
 
-def bench(cycle=None):
+def bench(cycle=None, operational=None):
+    source = 'fai_crm' if operational else 'wp19_gate_a'
     require(sys.flags.optimize == 0 and not os.getenv('DOCKER_HOST') and not os.getenv('DOCKER_CONTEXT'),
             'local engine only')
     endpoint = run(['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
@@ -236,9 +244,12 @@ def bench(cycle=None):
                 'wrong schema')
         db_url = 'postgresql://postgres@127.0.0.1:5432/wp19_gate_a'
         run([*RUN, '--network=container:' + pg, '-e', 'DATABASE_URL=' + db_url,
-             '-e', 'CHECKPOINT_DISABLE=1', '--entrypoint', 'node', CRM,
+             '-e', 'CHECKPOINT_DISABLE=1', '--entrypoint', 'node', operational.prefix_image if operational else CRM,
              'node_modules/prisma/build/index.js', 'migrate', 'deploy'])
         print('PASS disposable schema initialized with packaged Prisma', flush=True)
+        if operational:
+            require(cycle is not None, 'physical checkpoints required')
+            operational.clone(pg)
         candidate = ROOT / 'ops/wordpress-intake/wp19/20261227110000_wp19_isolated_candidate.sql'
         run(['docker', 'exec', '-i', pg, 'psql', '-Xq', '-v', 'ON_ERROR_STOP=1', '-h', '/tmp', '-U',
              'postgres', 'wp19_gate_a'], candidate.read_bytes())
@@ -256,12 +267,15 @@ def bench(cycle=None):
         for fixture, target in [('producer-wp-load.php', 'wp-load.php'),
                                 ('producer-upgrade.php', 'wp-admin/includes/upgrade.php')]:
             php.extend(bind('tests/php/fixtures/' + fixture, '/var/www/html/' + target))
+        if operational:
+            php.extend(['-e', 'WP19_LOOPBACK_80=1'])
         php.extend([PHP, '/repo/tests/wp19/writer.php'])
         writer_name = 'wp19-synthetic-' + secrets.token_hex(8)
         if cycle:
             # Run the packaged source, not a bind-mounted replacement.
             node = [*RUN, '--network=container:' + pg, '--tmpfs', '/run/secrets:rw,mode=1777',
                     '--name', writer_name, '-e', 'WP19_PRIVATE_CYCLE=1',
+                    *(['-e','WP19_LOOPBACK_80=1',*operational.mounts()] if operational else []),
                     *bind('tests/wp19/loopback.mjs', '/app/wp19-gate.mjs'), '--entrypoint', 'node', CRM,
                     '--import', 'tsx', '/app/wp19-gate.mjs']
         with contextlib.ExitStack() as stack, process(node) as crm:
@@ -283,6 +297,9 @@ def bench(cycle=None):
                     pair = None
                     if msg['op'] == 'freeze':
                         require(owner is None and len(msg['approved']) == 24, 'non unique fence')
+                        if operational:
+                            operational.m = msg['approved']
+                            operational.apply(pg)
                         plan = msg['approved'][0]['plan'].removeprefix('r1.')
                         require(len(plan) == 64 and all(row['plan'] == 'r1.' + plan for row in msg['approved']),
                                 'manifest binding')
@@ -324,7 +341,7 @@ def bench(cycle=None):
                 require(crm.stdout.readline().strip() == flag, 'missing checkpoint')
                 if flag == b'PARTIAL':
                     guard(owner, b'PRIVATE_RETURN', b'NEXT\n')
-                restored(pg, copy)
+                restored(pg, copy, source=source)
                 if cycle:
                     phase = b'PRIVATE_RETURN' if flag == b'PARTIAL' else b'ISOLATED'
                     guard(owner, phase, b'CHECK\n')
@@ -347,7 +364,7 @@ def bench(cycle=None):
                         'incomplete suppression or identity proof')
                 cycle(pg, sql, 'r1.' + plan, 24, None)
                 guard(owner, b'RESUMED', b'CHECK\n')
-            validate_reopening(pg, sql, plan)
+            validate_reopening(pg, sql, plan, source)
             guard(owner, b'RESUMED', b'CHECK\n')
             owner.stdin.write(b'NEXT\n')
             owner.stdin.flush()

@@ -62,6 +62,7 @@ jobs:
           npm install --global npm@11.16.0 --registry=https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund
           test "$(npm --version)" = 11.16.0
           python3 -B tests/wp19/test_gate_a.py -v
+          python3 -B tests/wp19/test_window.py -v
           python3 -B tests/wp19/test_control.py -v
       - name: Verify exact source and owner preflight syntax
         run: |
@@ -83,6 +84,8 @@ jobs:
           path: |
             ${{ env.R05_EVIDENCE_DIR }}/gate-a-*.json
             ${{ env.R05_EVIDENCE_DIR }}/gate-a-images.tar.gz
+            ${{ env.R05_EVIDENCE_DIR }}/gate-b-*.json
+            ${{ env.R05_EVIDENCE_DIR }}/gate-b-images.tar.gz
             ${{ env.R05_EVIDENCE_DIR }}/GateA.Dockerfile
             ${{ env.R05_EVIDENCE_DIR }}/release-receipt.json
             ${{ env.R05_EVIDENCE_DIR }}/*-summary.json
