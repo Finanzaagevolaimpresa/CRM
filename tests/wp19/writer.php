@@ -67,6 +67,8 @@ if ($finite) {
     $lines=$keys=[];
     foreach (range(FIRST,LAST) as $n) {
         $r=fixture19($n,false);
+        // Match the source representation before calculating any admission digest.
+        $r['date'].='.000000';
         $r['modified']=$r['date'];
         $r['decision']=$n===LAST?'QUARANTINE':'ADMIT';
         $r['rawDigest']=hash('sha256',json_encode($r['fields'],JSON_THROW_ON_ERROR));
@@ -87,6 +89,25 @@ if ($finite) {
     $privacy['service']['accepted_values']=[$ack];
     $admit=static fn(array $rows)=>\FAI\WP19\Admission::finite(array_values($rows),$pin,$plan,$ack);
     $manifest=$admit($records);
+    check19($manifest->prepare($records[FIRST],$privacy)->event['occurredAt']==='2026-12-10T08:00:00.000Z','SQL_UTC');
+    $seconds=$records;
+    $seconds[FIRST]['date']=substr($seconds[FIRST]['date'],0,-7);
+    rejects19(fn()=>$admit($seconds),'BATCH_DRIFT');
+    rejects19(fn()=>$manifest->prepare($seconds[FIRST],$privacy),'SOURCE_DRIFT');
+    foreach (['.000001','.123456','.000','.0000000'] as $suffix) {
+        $invalid=$records;
+        $invalid[FIRST]['date']=$seconds[FIRST]['date'].$suffix;
+        $invalidLines=$lines;
+        $row=$invalid[FIRST];
+        $values=[];
+        foreach ($row['fields'] as $n=>$field) { $values[]=[$n,$field['value']]; }
+        $version=hash('sha256',json_encode(
+            [$keys[0],$row['date'],$row['modified'],$row['rawDigest'],$values],
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $invalidLines[0]=$keys[0].'|'.$row['decision'].'|'.$version;
+        $refused=\FAI\WP19\Admission::finite(array_values($invalid),$pin,hash('sha256',implode("\n",$invalidLines)),$ack);
+        rejects19(fn()=>$refused->prepare($row,$privacy),'SOURCE_DATE');
+    }
     $bad=$records;
     $bad[LAST]['decision']='ADMIT';
     rejects19(fn()=>$admit($bad),'BATCH_DRIFT');

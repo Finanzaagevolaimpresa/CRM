@@ -134,6 +134,11 @@ final class Admission
             throw new \RuntimeException('SOURCE_DRIFT');
         }
         $date = $record['date'] ?? null;
+        // MySQL JSON_ARRAY serializes whole-second DATETIMEs with six zeroes.
+        // Keep both original strings in the verified version. Only parse the UTC instant here.
+        if ($this->noticeChoice !== null && is_string($date) && str_ends_with($date, '.000000')) {
+            $date = substr($date, 0, -7);
+        }
         $utc = is_string($date) ? \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $date,
             new \DateTimeZone('UTC')) : false;
         if (!$utc || $utc->format('Y-m-d H:i:s') !== $date) {
