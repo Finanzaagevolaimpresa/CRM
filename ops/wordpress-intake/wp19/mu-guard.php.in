@@ -1,0 +1,19 @@
+<?php
+declare(strict_types=1);
+
+// Only the controller may render this template. The other files are staged separately.
+// Publishing this MU file under the qualified path is an effect inside T0.
+if (!defined('ABSPATH')) { exit; }
+$attempt = '__ATTEMPT_SHA256__';
+$fence = __DIR__ . '/wp19-b/hold.php';
+if (__FILE__ !== '/var/www/html/wp-content/mu-plugins/0000-wp19.php'
+    || !preg_match('/\A[0-9a-f]{64}\z/D', $attempt)
+    || !is_file($fence) || realpath($fence) !== $fence
+    || !hash_equals('__HOLD_SHA256__', hash_file('sha256', $fence))) {
+    throw new RuntimeException('WP19_UNBOUND_FENCE');
+}
+require_once $fence;
+add_action('plugins_loaded', static function () use ($attempt) {
+    \FAI\WP19\Hold::installed($attempt);
+}, PHP_INT_MIN, 0);
+unset($fence, $attempt);

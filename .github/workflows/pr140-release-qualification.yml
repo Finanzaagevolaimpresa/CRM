@@ -10,6 +10,8 @@ on:
       - 'tests/practice-readiness-browser/**'
       - 'tests/dashboard-browser/**'
       - 'scripts/pr140/**'
+      - 'tests/wp19/**'
+      - 'ops/wordpress-intake/wp19/**'
       - 'scripts/calendar-perimeter/**'
       - 'tests/personal-calendar/return-state.ts'
       - 'scripts/r05/**'
@@ -32,6 +34,8 @@ on:
       - 'prisma/**'
       - 'Dockerfile.prod.example'
       - '.github/workflows/pr140-release-qualification.yml'
+      - 'tests/wp19/**'
+      - 'ops/wordpress-intake/wp19/**'
 permissions:
   contents: read
   actions: read
@@ -53,25 +57,24 @@ jobs:
         with: { node-version-file: .nvmrc, cache: npm }
       - name: Install locked qualification tools
         run: npm ci && npx playwright install --with-deps chromium
-      - name: Bind isolated return artifact path
-        run: printf 'CALENDAR_RETURN_ARTIFACT_DIR=%s\n' "$RUNNER_TEMP/calendar-return-pr264" >> "$GITHUB_ENV"
-      - name: Download the exact qualified PR264 image artifact
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: '15244100405'
-          run-id: '46095542402'
-          repository: Finanzaagevolaimpresa/CRM
-          github-token: ${{ github.token }}
-          path: ${{ env.CALENDAR_RETURN_ARTIFACT_DIR }}
-          merge-multiple: true
+      - name: Prepare the pinned audit client and check Gate A guards
+        run: |
+          npm install --global npm@11.16.0 --registry=https://registry.npmjs.org/ --ignore-scripts --no-audit --no-fund
+          test "$(npm --version)" = 11.16.0
+          python3 -B tests/wp19/test_gate_a.py -v
+          python3 -B tests/wp19/test_window.py -v
+          python3 -B tests/wp19/test_control.py -v
       - name: Verify exact source and owner preflight syntax
         run: |
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
           bash -n scripts/pr140/qualify-release.sh
+          bash -n scripts/pr140/build-gate-a.sh
           bash -n scripts/calendar-perimeter/qualify-return.sh
           node --import tsx tests/personal-calendar/return-state.ts self-test
           python3 -c "from pathlib import Path; p=Path('scripts/pr140/owner-preflight.py'); compile(p.read_text(), str(p), 'exec')"
       - name: Verify candidate, M1 access controls and compatible application restart
+        env:
+          GATE_A_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash scripts/pr140/qualify-release.sh
       - name: Save minimized receipts and qualified image archive
         if: always()
@@ -79,6 +82,11 @@ jobs:
         with:
           name: pr140-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            ${{ env.R05_EVIDENCE_DIR }}/gate-a-*.json
+            ${{ env.R05_EVIDENCE_DIR }}/gate-a-images.tar.gz
+            ${{ env.R05_EVIDENCE_DIR }}/gate-b-*.json
+            ${{ env.R05_EVIDENCE_DIR }}/gate-b-images.tar.gz
+            ${{ env.R05_EVIDENCE_DIR }}/GateA.Dockerfile
             ${{ env.R05_EVIDENCE_DIR }}/release-receipt.json
             ${{ env.R05_EVIDENCE_DIR }}/*-summary.json
             ${{ env.R05_EVIDENCE_DIR }}/admission.json

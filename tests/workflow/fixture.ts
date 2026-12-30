@@ -65,14 +65,18 @@ export async function syntheticIntakeFixture(db: PrismaClient, actorId: string) 
   const projectionMode = process.platform === 'win32' ? 'WINDOWS_PROJECTION_FIXTURE' : 'NATIVE_POSIX_IDENTITY_PROJECTION';
   const gatewayReceiptMode = process.platform === 'win32' ? 'SYNTHETIC_FIXTURE' : 'NATIVE_AUTHENTICATED_HTTP_HMAC';
 
-  async function receive(review = false, marketingDecision: 'GRANTED' | 'DENIED' = 'DENIED') {
+  async function receive(review = false, marketingDecision: 'GRANTED' | 'DENIED' = 'DENIED',
+    counterpart?: 'WP4_SYNTHETIC_910024') {
     await assertAiOrchestratorEphemeralDatabaseIdentity(db);
     const input = syntheticLeadEventInputV1(), nonce = randomUUID();
     const payload = { ...input.payload, firstName: 'Sintetico ' + nonce, lastName: 'Flusso', companyName: 'Impresa sintetica ' + nonce,
       email: `${nonce}@flow.invalid.test`, phone: undefined };
     if (review) await db.lead.create({ data: { firstName: 'Existing', lastName: 'Synthetic', email: payload.email } });
+    const sameContact = counterpart === 'WP4_SYNTHETIC_910024';
     const event = createLeadSubmittedEventV1({ ...input, eventId: randomUUID(), businessCorrelationId: randomUUID(), occurredAt: new Date().toISOString(),
-      source: { ...input.source, submissionId: nonce }, payload,
+      source: sameContact ? { ...input.source, formCode: 'WP4SYNTHETIC', submissionId: 'WPFORM:4:ENTRY:910024' }
+        : { ...input.source, submissionId: nonce },
+      payload: sameContact ? { ...payload, email: 'case910024@example.invalid', phone: '+3900000910024' } : payload,
       privacy: { service: { ...input.privacy.service, noticeCode: serviceNotice }, marketing: { ...input.privacy.marketing, noticeCode: marketingNotice, decision: marketingDecision } } });
     let receipt: Awaited<ReturnType<typeof db.secureLeadGatewayReceipt.findUniqueOrThrow>>;
     if (process.platform !== 'win32') {

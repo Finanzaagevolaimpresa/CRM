@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { ordinaryReceiptSource } from './wp19-recovery';
 import { z } from 'zod';
 import type { AuthSession } from './auth';
 import { updateActor } from './record-updates';
@@ -14,7 +15,7 @@ import { recoverWorkflowOperationalEvents } from './workflow-operational-capture
 export async function captureWorkflowLeadReceipt(tx: Prisma.TransactionClient, inboxEventId: string) {
   if (process.env.WORKFLOW_NATIVE_PREPARATION_MODE !== 'enabled') return { captured: 0 };
   await lockCommunicationDirectory(tx);
-  const receipt = await tx.secureLeadGatewayReceipt.findUnique({ where: { inboxEventId } });
+  const receipt = await tx.secureLeadGatewayReceipt.findFirst({ where: { inboxEventId, inboxEvent: ordinaryReceiptSource } });
   if (!receipt) return { captured: 0 };
   await tx.$queryRaw`SELECT id FROM "OrdinaryEmailAuthority" WHERE id='ordinary-email' FOR SHARE`;
   const authority = await tx.ordinaryEmailAuthority.findUnique({ where: { id: 'ordinary-email' } });
@@ -79,7 +80,7 @@ export async function prepareWorkflowPendingOnce(db: PrismaClient, session: Auth
     if (rules.length !== 1 || input.automationId && input.automationId !== rules[0].id) { await auth.finish(); return []; }
     const rule = rules[0];
     const rows = await tx.secureLeadGatewayReceipt.findMany({ where: { workflowEnrollments: { none: { automationId: rule.id } },
-      inboxEvent: { state: 'PROCESSED', leadProjectionLedger: { is: { state: { in: ['PROJECTED_NEW', 'RESOLVED_NEW', 'RESOLVED_EXISTING'] },
+      inboxEvent: { ...ordinaryReceiptSource, state: 'PROCESSED', leadProjectionLedger: { is: { state: { in: ['PROJECTED_NEW', 'RESOLVED_NEW', 'RESOLVED_EXISTING'] },
         OR: [{ state: 'PROJECTED_NEW', completedAt: { gte: rule.updatedAt } },
           { state: { in: ['RESOLVED_NEW', 'RESOLVED_EXISTING'] }, duplicateCase: { is: { resolvedAt: { gte: rule.updatedAt } } } }],
         lead: { deletedAt: null, AND: [leadVisibilityWhere(auth.actor)] } } } } },

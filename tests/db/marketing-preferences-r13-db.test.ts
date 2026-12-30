@@ -114,6 +114,7 @@ async function persistedSyntheticChoice(ordinal: number, decision: 'GRANTED' | '
     },
   });
   const noticeHash = createHash('sha256').update(SYNTHETIC_NOTICE).digest('hex');
+  assert.ok(event.privacy.marketing.noticeCode, 'This documented marketing fixture requires a notice');
   await database.privacyNoticeVersion.createMany({ data: [
     { id: id(800 + ordinal), noticeCode: event.privacy.service.noticeCode, noticeVersion: 'v1',
       purposeCode: 'SERVICE_REQUEST_FOLLOW_UP', legalBasisCode: 'PRE_CONTRACTUAL_MEASURES',

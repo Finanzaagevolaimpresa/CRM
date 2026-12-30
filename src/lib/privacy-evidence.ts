@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { canonicalSha256 } from './canonical-json';
 import { DATA_CLASSIFICATION_CATALOG_VERSION } from './data-classification';
 import type { LeadSubmittedEventV1 } from './lead-event-contract';
+import { isWp19RecoverySource } from './lead-event-contract';
 
 export const WEBSITE_LEAD_PRIVACY_PURPOSE = 'SERVICE_REQUEST_FOLLOW_UP' as const;
 export const WEBSITE_LEAD_PRIVACY_LEGAL_BASIS = 'PRE_CONTRACTUAL_MEASURES' as const;
@@ -138,6 +139,9 @@ export async function createBusinessLeadPrivacyEvidence(
   if (!Number.isFinite(sourceSubmittedAt.getTime())) throw new PrivacyContractUnavailableError();
   const service = input.event.privacy.service;
   const marketing = input.event.privacy.marketing;
+  const absent = marketing.decision === 'NOT_COLLECTED';
+  if (absent ? !isWp19RecoverySource(input.event.source) || Object.keys(marketing).length !== 1
+    : !(marketing.decision === 'GRANTED' || marketing.decision === 'DENIED')) throw new PrivacyContractUnavailableError();
   const [serviceNotice, marketingNotice] = await Promise.all([
     tx.privacyNoticeVersion.findFirst({
       where: {
@@ -150,7 +154,7 @@ export async function createBusinessLeadPrivacyEvidence(
       },
       select: { id: true },
     }),
-    tx.privacyNoticeVersion.findFirst({
+    absent ? null : tx.privacyNoticeVersion.findFirst({
       where: {
         noticeCode: marketing.noticeCode,
         noticeVersion: marketing.noticeVersion,
@@ -162,7 +166,7 @@ export async function createBusinessLeadPrivacyEvidence(
       select: { id: true },
     }),
   ]);
-  if (!serviceNotice || !marketingNotice) throw new PrivacyContractUnavailableError();
+  if (!serviceNotice || (!absent && !marketingNotice)) throw new PrivacyContractUnavailableError();
 
   const shared = {
     leadId: null,
@@ -184,14 +188,14 @@ export async function createBusinessLeadPrivacyEvidence(
       evidenceKind: 'NOTICE_ACKNOWLEDGEMENT' as const,
       decision: 'ACKNOWLEDGED' as const,
     },
-    {
+    ...(!absent && marketingNotice && marketing.noticeCode ? [{
       ...shared,
       noticeVersionId: marketingNotice.id,
       purposeCode: marketing.purposeCode,
       legalBasisCode: marketing.legalBasisCode,
       evidenceKind: 'CONSENT' as const,
-      decision: marketing.decision === 'GRANTED' ? 'GRANTED' as const : 'DENIED' as const,
-    },
+      decision: marketing.decision as 'GRANTED' | 'DENIED',
+    }] : []),
   ].map((row) => ({
     ...row,
     evidenceHash: canonicalSha256({
@@ -212,6 +216,6 @@ export async function createBusinessLeadPrivacyEvidence(
   }));
 
   const created = await tx.privacyEvidenceReceipt.createMany({ data: rows });
-  if (created.count !== 2) throw new PrivacyContractUnavailableError();
+  if (created.count !== (absent ? 1 : 2)) throw new PrivacyContractUnavailableError();
   return { count: created.count, evidenceHashes: rows.map(({ evidenceHash }) => evidenceHash) };
 }

@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { ordinaryReceiptSource } from './wp19-recovery';
 import { z } from 'zod';
 import { canonicalSha256 } from './canonical-json';
 import { leadVisibilityWhere } from './core-query-policy';
@@ -47,7 +48,7 @@ export async function planWorkflowService(tx: Tx, auth: WorkflowServiceAdmission
     await auth.finish(); return;
   }
   const sources = await tx.secureLeadGatewayReceipt.findMany({ where: { workflowEnrollments: { none: { automationId: rule.id } },
-    inboxEvent: { state: 'PROCESSED',leadProjectionLedger: { is: { state: { in: ['PROJECTED_NEW','RESOLVED_NEW','RESOLVED_EXISTING'] },
+    inboxEvent: { ...ordinaryReceiptSource, state: 'PROCESSED',leadProjectionLedger: { is: { state: { in: ['PROJECTED_NEW','RESOLVED_NEW','RESOLVED_EXISTING'] },
       OR: [{ state: 'PROJECTED_NEW',completedAt: { gte: cutoff } },
         { state: { in: ['RESOLVED_NEW','RESOLVED_EXISTING'] },duplicateCase: { is: { resolvedAt: { gte: cutoff } } } }],
       lead: { deletedAt: null,AND: [leadVisibilityWhere(auth.actor)] } } } } },

@@ -1,0 +1,8 @@
+{
+  "package-lock.json": "80ff9b98ea1bf1f8dcbe0adb88e5f22840387188",
+  "src/lib/lead-event-contract.ts": "79890dee0bcf4de01570b8ba4bb6c19969758f40",
+  "src/lib/privacy-evidence.ts": "b6d7cc5c091cd1a6bbdf4bf4bf0e59ad6e72b645",
+  "src/lib/lead-duplicate-resolution.ts": "5383d009aa35c5d565bce473491c1eb8979539dc",
+  "src/lib/business-event-backbone.ts": "9ec3f05470e2b3d2cdc65cfa8d73a420c79469d7",
+  "ops/wordpress-intake/wp19/journal.ts": "6efd03e410b110b13933867688be62266bde9d73"
+}

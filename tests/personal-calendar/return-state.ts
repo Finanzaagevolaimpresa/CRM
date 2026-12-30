@@ -12,7 +12,7 @@ const recovery = Object.freeze({
   archiveSha256: '04678b103a9d195816d8d97725c51c34cfe5c7ed0e990498969b0311e69f5cfe',
   artifactId: 15244100405, runId: 46095542402,
 });
-const phases = ['candidate-before', 'pr264-return', 'candidate-resumed'] as const;
+const phases = ['candidate-before', 'private-return', 'candidate-resumed'] as const;
 type Phase = typeof phases[number];
 type Actor = { userId: string; sessionId: string; name: string; email: string; cookie: string };
 type PrivateState = { protocol: 'CALENDAR_RETURN_PRIVATE_V1'; actors: Actor[]; ledgerSha256: string; sessionsSha256: string; calendarSha256: string };
@@ -167,25 +167,33 @@ async function prepare(db: PrismaClient) {
     ledgerSha256: await ledger(db), sessionsSha256: await sessions(db), calendarSha256: await calendarState(db) };
   privateWrite(fixturePath(), value); await verifyState(db, value);
 }
+// Emit a fixed step only. Never log response bodies, actor data, errors or cookies.
+let checkpoint = 'preflight';
 async function probe(db: PrismaClient, phase: Phase) {
+  checkpoint = 'baseline';
   assert(phases.includes(phase)); const value = state(); await verifyState(db, value);
-  const imageId = runtime(await stdinJson(), phase === 'pr264-return' ? recovery.imageId : process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID!);
+  checkpoint = 'identity';
+  const imageId = runtime(await stdinJson(), phase === 'private-return' ? alternative().imageId : process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID!);
   const origin = new URL(process.env.PRACTICE_READINESS_BROWSER_ORIGIN!);
   assert.equal(origin.protocol, 'https:'); assert.equal(origin.hostname, '127.0.0.1'); assert.equal(origin.port, '13000');
   assert.equal(origin.username, ''); assert.equal(origin.password, ''); assert.equal(origin.pathname, '/');
   assert.match(process.env.AUTH_COOKIE_NAME!, /^[A-Za-z0-9_]+$/);
   for (const actor of value.actors) {
+    checkpoint = 'authenticated-account';
     const response = await fetch(new URL('/settings/account', origin), { redirect: 'manual', signal: AbortSignal.timeout(20_000),
       headers: { cookie: `${process.env.AUTH_COOKIE_NAME}=${actor.cookie}` } });
     assert.equal(response.status, 200, `Authenticated account HTTP failed in ${phase}`);
     assert.match(response.headers.get('content-type') ?? '', /^text\/html/);
     assert(!(response.headers.get('set-cookie') ?? '').includes(process.env.AUTH_COOKIE_NAME + '='), 'Existing cookie was replaced');
     const html = await response.text(); assert(html.length < 4 * 1024 * 1024);
+    checkpoint = 'private-shell';
+    assert.equal(html.includes('data-fai-private-return="readonly"'), phase === 'private-return');
     assert(html.includes('Il mio account') && html.includes(actor.email) && html.includes(actor.name), 'Account identity missing from HTTP response');
   }
   // Next can stream a redirect after HTTP headers. Let the already installed CI
   // browser execute that redirect and prove its destination, without interpreting
   // arbitrary body text as a denial. No trace, HTML, cookies or screenshots persist.
+  checkpoint = 'role-denial';
   const spki = process.env.PR140_CI_CERT_SPKI!; assert.match(spki, /^[A-Za-z0-9+/]{43}=$/);
   const { chromium } = await import('@playwright/test');
   const browser = await chromium.launch({ headless: true, args: ['--ignore-certificate-errors-spki-list=' + spki] });
@@ -203,6 +211,7 @@ async function probe(db: PrismaClient, phase: Phase) {
     }
     await context.close();
   } finally { await browser.close(); }
+  checkpoint = 'continuity';
   await verifyState(db, value);
   const documentSha256 = process.env.CALENDAR_RETURN_DOCUMENT_SHA!; hash64(documentSha256);
   const databaseId = process.env.CALENDAR_RETURN_DATABASE_ID!; hash64(databaseId);
@@ -220,17 +229,55 @@ async function archive() {
     assert.equal(relative(dir, realpathSync(path)), basename(path));
   }
   assert(lstatSync(receiptPath).size < 128 * 1024);
-  const receipt = canonicalReceipt(JSON.parse(readFileSync(receiptPath, 'utf8')));
+  const raw = readFileSync(receiptPath);
+  assert.equal(createHash('sha256').update(raw).digest('hex'), '2d6e5971be191456e4314932fbe5a64cccfd9d328b52b1dd18c89e31d04d7697');
+  const receipt = canonicalReceipt(JSON.parse(raw.toString('utf8')));
   const stream = createHash('sha256'); let bytes = 0;
   for await (const chunk of createReadStream(archivePath)) { bytes += chunk.length; assert(bytes < 2 * 1024 ** 3); stream.update(chunk); }
   assert(bytes > 0); assert.equal(stream.digest('hex'), recovery.archiveSha256);
   privateWrite(fixturePath() + '.artifact.json', { ...recovery, receiptSha256: digest(receipt), archiveBytes: bytes });
 }
+type Alternative = { protocol: string; privateOnly: boolean; productionAdmitted: boolean;
+  repository: string; run: string; job: string; attempt: string;
+  source: { base: string; baseTree: string; tree: string; head: string; returnTree: string; returnCommit: string;
+    prefix: number; ddlSha256: string };
+  candidate: { id: string }; privateReturn: { id: string }; archive: { sha256: string; bytes: number } };
+
+function alternative() {
+  const file = join(realpathSync(process.env.R05_EVIDENCE_DIR!), 'gate-a-build.json');
+  const bytes = readFileSync(file);
+  const seal = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(seal, process.env.GATE_A_SEAL);
+  const a = privateRead(file) as Alternative;
+  assert.equal(a.protocol, 'CI_ALTERNATIVE_SOURCE_BUILD_GATE_A');
+  assert.equal(a.productionAdmitted, false); assert.equal(a.privateOnly, true);
+  assert.equal(a.repository, 'Finanzaagevolaimpresa/CRM');
+  assert.equal(a.run, process.env.GITHUB_RUN_ID); assert.equal(a.attempt, process.env.GITHUB_RUN_ATTEMPT);
+  assert.equal(a.job, 'release-schema71');
+  assert.equal(a.source.base, '03a721667efddb65cce2a9f37f80b37be018642f');
+  assert.equal(a.source.baseTree, '5cc00871dbe93caf0dbf33d52477a4f67ce4f919');
+  assert.equal(a.source.head, process.env.CALENDAR_RETURN_CANDIDATE_COMMIT);
+  assert.equal(a.source.tree, process.env.CALENDAR_RETURN_CANDIDATE_TREE);
+  assert.equal(a.source.prefix, 79);
+  assert.equal(a.source.ddlSha256, '471f21cf6f4c1b4921b8462bab33755e96543adc4c07e32cb51a018d9283f522');
+  assert.match(a.source.returnCommit, /^[0-9a-f]{40}$/);
+  assert.equal(a.source.returnTree, '26d6d3b4ba5a1de8e1b726fd22bb524652ff7682');
+  assert.notEqual(a.source.returnTree, a.source.tree); assert.notEqual(a.source.returnCommit, recovery.commit);
+  assert.equal(a.candidate.id, process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID);
+  assert.equal(a.privateReturn.id, process.env.GATE_A_R); assert.match(a.privateReturn.id, /^sha256:[0-9a-f]{64}$/);
+  assert.notEqual(a.privateReturn.id, recovery.imageId); assert.notEqual(a.privateReturn.id, a.candidate.id);
+  hash64(a.archive.sha256); assert.notEqual(a.archive.sha256, recovery.archiveSha256);
+  assert(Number.isSafeInteger(a.archive.bytes) && a.archive.bytes > 0 && a.archive.bytes <= 2 * 1024 ** 3);
+  assert.throws(() => canonicalReceipt(a));
+  return { protocol: a.protocol, commit: a.source.returnCommit, tree: a.source.returnTree, imageId: a.privateReturn.id,
+    archiveSha256: a.archive.sha256, archiveBytes: a.archive.bytes, runId: a.run, attempt: a.attempt, receiptSha256: seal };
+}
 function finish(path: string) {
+  const target = alternative();
   const current = state(), results = phases.map(phase => privateRead(fixturePath() + '.' + phase + '.json') as PhaseProof);
   for (let index = 0; index < phases.length; index++) {
     const row = results[index]; assert.equal(row.phase, phases[index]); assert.equal(row.authenticatedRequests, 2);
-    assert.equal(row.imageId, index === 1 ? recovery.imageId : process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID);
+    assert.equal(row.imageId, index === 1 ? target.imageId : process.env.CALENDAR_RETURN_CANDIDATE_IMAGE_ID);
     assert.equal(row.ledgerSha256, current.ledgerSha256); assert.equal(row.sessionsSha256, current.sessionsSha256);
     assert.equal(row.calendarPilotEnabled, true); assert.equal(row.calendarSha256, current.calendarSha256);
     assert.equal(row.serviceGatesOff, true); assert.equal(row.sameAuthSecret, true);
@@ -238,16 +285,16 @@ function finish(path: string) {
     for (const key of ['documentSha256', 'databaseId', 'databaseStarted'] as const) assert.equal(row[key], results[0][key]);
   }
   const candidateCommit = process.env.CALENDAR_RETURN_CANDIDATE_COMMIT!, candidateTree = process.env.CALENDAR_RETURN_CANDIDATE_TREE!;
-  assert.match(candidateCommit, /^[a-f0-9]{40}$/); assert.notEqual(candidateCommit, recovery.commit);
+  assert.match(candidateCommit, /^[a-f0-9]{40}$/); assert.notEqual(candidateCommit, target.commit);
   assert.match(candidateTree, /^[a-f0-9]{40}$/);
   const artifact = privateRead(fixturePath() + '.artifact.json') as Record<string, unknown>;
-  for (const [key, value] of Object.entries(recovery)) assert.equal(artifact[key], value);
+  assert.deepEqual(artifact, target);
   assert.equal(basename(path), 'calendar-return-summary.json');
   assert.equal(resolve(path), join(realpathSync(process.env.R05_EVIDENCE_DIR!), 'calendar-return-summary.json'));
-  privateWrite(path, { protocol: 'FAI_CALENDAR_CALLBACK_RETURN78_V1', status: 'PASS',
+  privateWrite(path, { protocol: 'FAI_CALENDAR_PRIVATE_RETURN_GATE_A_V1', status: 'PASS',
     candidateCommit, candidateTree, candidateImageId: results[0].imageId,
-    recoveryCommit: recovery.commit, recoveryTree: recovery.tree, recoveryImageId: recovery.imageId,
-    candidateImage: results[0].imageId, returnCommit: recovery.commit, returnImage: recovery.imageId,
+    recoveryCommit: target.commit, recoveryTree: target.tree, recoveryImageId: target.imageId,
+    candidateImage: results[0].imageId, returnCommit: target.commit, returnImage: target.imageId,
     schema: 79, liveSessionsPreserved: true, ledgerUnchanged: true, databaseNotRestarted: true, documentsPreserved: true,
     calendarPilotEnabledThroughout: true, encryptedCredentialsPreserved: true, oauthAttemptsPreserved: true,
     calendarSha256: current.calendarSha256, serviceGatesOff: true, sameAuthSecret: true, sameCookiesVerified: true,
@@ -297,6 +344,7 @@ async function main() {
   assert.notEqual(hostname(), 'fai-crm-prod-02'); assert.equal(process.env.GITHUB_REPOSITORY, 'Finanzaagevolaimpresa/CRM');
   assert.match(process.env.GITHUB_RUN_ID!, /^\d+$/); assert.match(process.env.GITHUB_RUN_ATTEMPT!, /^\d+$/);
   if (mode === 'archive') return archive();
+  if (mode === 'alternative') return privateWrite(fixturePath() + '.artifact.json', alternative());
   if (mode === 'finish') return finish(process.argv[3]);
   assert(mode === 'prepare' || mode === 'probe');
   const { PrismaClient } = await import('@prisma/client');
@@ -309,7 +357,7 @@ async function main() {
   } finally { await db.$disconnect(); }
 }
 main().catch(() => {
-  const mode = ['self-test', 'archive', 'prepare', 'probe', 'finish'].includes(process.argv[2]) ? process.argv[2] : 'invalid';
+  const mode = ['self-test', 'archive', 'alternative', 'prepare', 'probe', 'finish'].includes(process.argv[2]) ? process.argv[2] : 'invalid';
   const phase = phases.includes(process.argv[3] as Phase) ? process.argv[3] : undefined;
-  console.error(JSON.stringify({ code: 'CALENDAR_RETURN_QUALIFICATION_FAILED', mode, phase })); process.exitCode = 1;
+  console.error(JSON.stringify({ code: 'CALENDAR_RETURN_QUALIFICATION_FAILED', mode, phase, checkpoint })); process.exitCode = 1;
 });
